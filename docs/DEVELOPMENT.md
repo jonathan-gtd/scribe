@@ -117,13 +117,12 @@ state_changed / other event
   → flush, when either
        · the queue reaches batch_size        (enqueue starts a flush task), or
        · flush_interval seconds pass         (the writer loop in _run)
-  → _flush()
+  → _flush(), everything under _metadata_lock:
        1. drain the queue into `batch`
        2. _split_batch in an executor        sanitize every value, split states / events
-       3. under _metadata_lock:
-            resolve entity_id → metadata_id  (inserts missing rows into `entities`)
-            COPY states into states_raw and events into `events`, in one transaction
-       4. success → counters, clear write-failure issues
+       3. resolve entity_id → metadata_id    (inserts missing rows into `entities`)
+       4. COPY states into states_raw and events into `events`, in one transaction
+       5. success → counters, clear write-failure issues
           failure → _handle_flush_failure
 ```
 
@@ -181,6 +180,7 @@ The names `states` and `events` come from `DEFAULT_TABLE_NAME_STATES` / `DEFAULT
   - that row belongs to the **same** entity (same `unique_id`) → it is merged;
   - that row belongs to an entity that is **provably gone** (its `unique_id`/`domain`/`platform` resolve to nothing in Home Assistant's registry) → its history is merged into the renamed entity and the row is deleted;
   - otherwise → the rename is **refused**, nothing is modified, and `rename_refused_live` or `rename_refused_unprovable` is raised.
+- **States still queued under the old name follow a successful rename** (`_follow_rename_in_queue`): they were recorded before it, so they belong to the renamed entity. A refused rename leaves them as they are.
 
 ### 3.7 The states already set at startup
 
@@ -216,7 +216,7 @@ Breaking one of these has caused a real bug before. Each is explained in a comme
    - Table and schema names cannot be parameters, so they are checked against `[A-Za-z_][A-Za-z0-9_]*` (`_validate_table_name`, `_validate_schema_name`) before reaching an f-string.
    - A retention interval is interpolated into a TimescaleDB call, so `_validate_interval` first restricts it to `<number> <unit>` pairs.
 4. **Anything that drops something names its schema.** `DROP` resolves through the whole `search_path`, and could remove another installation's view in `public`. Use `_qualified(...)`. Catalog lookups filter on `self.active_schema`.
-5. **Take `_metadata_lock` before touching `entities` or a `metadata_id`.** Renames, `write_entities` and the resolve + COPY part of a flush run as concurrent tasks. Without the lock, a flush can write rows to a `metadata_id` a rename just merged away.
+5. **Take `_metadata_lock` before touching `entities` or a `metadata_id`.** Renames, `write_entities` and flushes run as concurrent tasks. Without the lock, a flush can write rows to a `metadata_id` a rename just merged away. A flush holds it from the drain of the queue onwards: a rename points the states still queued under the old name at the new one, and a state already drained would miss that and be resolved by a name that no longer exists.
 6. **Never modify a queued item.** A failed batch is put back into the queue as the same dicts. An earlier version removed `entity_id` from them while resolving, and every retry was then dropped.
 7. **Sanitize everything that reaches jsonb.** Null bytes in strings *and in keys*, keys that are not strings, `inf` and `nan`, dataclasses, unknown objects: see `_sanitize_obj`. One bad value fails the whole batch, at every retry.
 8. **Never log or display credentials.** Use `_safe_target(db_url)` for anything shown to the user and `_redact_dsn()` for driver error messages. CodeQL flags `_safe_target(self.db_url)` as clear-text logging. That is a false positive: see [section 14](#14-static-analysis).

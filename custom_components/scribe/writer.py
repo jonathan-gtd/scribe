@@ -2898,53 +2898,15 @@ class ScribeWriter:
             if not self._queue:
                 return
 
-            # Swap queue - drain the deque
-            batch = list(self._queue)
-            self._queue.clear()
-
-            start_time = time.time()
-
-            try:
-                states_data, events_data = await self.hass.async_add_executor_job(
-                    self._split_batch, batch
-                )
-
-                # Held from metadata_id resolution through the COPY: a concurrent
-                # rename must not move/delete a metadata_id in between, or the
-                # copied rows would be stranded under a deleted id.
-                async with self._metadata_lock:
-                    if states_data:
-                        states_data = await self._resolve_state_metadata_ids(
-                            states_data
-                        )
-                    await self._copy_batch(states_data, events_data)
-
-                self._record_flush_success(
-                    len(states_data), len(events_data), time.time() - start_time
-                )
-
-            except asyncpg.PostgresError as e:
-                msg = str(e).split("\n", maxsplit=1)[0]
-                sqlstate = getattr(e, "sqlstate", None)
-                _LOGGER.error(
-                    "[writer._flush] PostgreSQL error during flush (type=%s, sqlstate=%s, batch_size=%d): %s",
-                    type(e).__name__,
-                    sqlstate,
-                    len(batch),
-                    msg,
-                    exc_info=True,
-                )
-                self._handle_flush_failure(batch, msg, f"{msg} (sqlstate={sqlstate})")
-
-            except Exception as e:
-                _LOGGER.error(
-                    "[writer._flush] Unexpected error flushing batch (batch_size=%d): %s (%s)",
-                    len(batch),
-                    e,
-                    type(e).__name__,
-                    exc_info=True,
-                )
-                self._handle_flush_failure(batch, str(e), f"{e} ({type(e).__name__})")
+            # Held from the drain through the COPY, and through re-buffering
+            # on failure. A rename moves or deletes metadata_ids, so it must
+            # not land between resolution and COPY (the rows would be stranded
+            # under a deleted id); and it rewrites the entity_id of the states
+            # still queued under the old name, so it must not land between
+            # the drain and resolution either — those states would resolve by
+            # a name that no longer exists and start a new, registry-less row.
+            async with self._metadata_lock:
+                await self._flush_locked()
         except Exception as e:
             _LOGGER.error(
                 "[writer._flush] Critical error in flush routine: %s (%s)",
@@ -2952,6 +2914,54 @@ class ScribeWriter:
                 type(e).__name__,
                 exc_info=True,
             )
+
+    async def _flush_locked(self):
+        """Drain the queue and write it. Runs under `_metadata_lock`."""
+        # Checked again: another flush may have drained it while this one
+        # waited for the lock.
+        if not self._queue:
+            return
+
+        # Swap queue - drain the deque
+        batch = list(self._queue)
+        self._queue.clear()
+
+        start_time = time.time()
+
+        try:
+            states_data, events_data = await self.hass.async_add_executor_job(
+                self._split_batch, batch
+            )
+            if states_data:
+                states_data = await self._resolve_state_metadata_ids(states_data)
+            await self._copy_batch(states_data, events_data)
+
+            self._record_flush_success(
+                len(states_data), len(events_data), time.time() - start_time
+            )
+
+        except asyncpg.PostgresError as e:
+            msg = str(e).split("\n", maxsplit=1)[0]
+            sqlstate = getattr(e, "sqlstate", None)
+            _LOGGER.error(
+                "[writer._flush] PostgreSQL error during flush (type=%s, sqlstate=%s, batch_size=%d): %s",
+                type(e).__name__,
+                sqlstate,
+                len(batch),
+                msg,
+                exc_info=True,
+            )
+            self._handle_flush_failure(batch, msg, f"{msg} (sqlstate={sqlstate})")
+
+        except Exception as e:
+            _LOGGER.error(
+                "[writer._flush] Unexpected error flushing batch (batch_size=%d): %s (%s)",
+                len(batch),
+                e,
+                type(e).__name__,
+                exc_info=True,
+            )
+            self._handle_flush_failure(batch, str(e), f"{e} ({type(e).__name__})")
 
     # ------------------------------------------------------------------
     # Entity rename
@@ -3514,6 +3524,28 @@ class ScribeWriter:
         for entity_id in pending:
             await self.merge_split_history(entity_id)
 
+    def _follow_rename_in_queue(self, old_entity_id: str, new_entity_id: str):
+        """Point the states still queued under ``old_entity_id`` at the new name.
+
+        They were recorded before the rename, so they belong to the renamed
+        entity. Left as they are, the next flush would resolve them by a name
+        that no longer exists and create a fresh, registry-less ``entities``
+        row for them: readings missing from the renamed entity's history.
+        Must run under ``_metadata_lock``, after a rename that succeeded.
+        """
+        moved = 0
+        for item in self._queue:
+            if item.get("type") == "state" and item.get("entity_id") == old_entity_id:
+                item["entity_id"] = new_entity_id
+                moved += 1
+        if moved:
+            _LOGGER.debug(
+                "[writer.rename_entity] %d queued states of %s now follow %s",
+                moved,
+                old_entity_id,
+                new_entity_id,
+            )
+
     async def rename_entity(self, old_entity_id: str, new_entity_id: str):
         """Rename an entity in the database (metadata only).
 
@@ -3587,6 +3619,12 @@ class ScribeWriter:
                 mid = self._entity_id_map.pop(eid, None)
                 if mid is not None:
                     self._metadata_id_map.pop(mid, None)
+
+            # States recorded under the old name before the rename are still
+            # this entity's: they follow it. Flushes drain the queue under the
+            # same lock, so every such state is either written already or
+            # still queued here.
+            self._follow_rename_in_queue(old_entity_id, new_entity_id)
 
             # A rename to this name succeeded — retire any repair issue a previous
             # refused attempt on the same destination raised. Not one that
