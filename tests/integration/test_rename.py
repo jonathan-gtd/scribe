@@ -6,6 +6,7 @@ helpers live in conftest.py.
 """
 
 import asyncio
+from datetime import timedelta
 
 import pytest
 
@@ -218,3 +219,77 @@ async def test_e2e_concurrent_rename_and_sync(hass, writer, db):
     final_id, final_rows = await entity_rows(db, "input_boolean.scribe_race2")
     assert final_id == old_id
     assert final_rows == 5
+
+
+def _queued_state(entity_id, second, value):
+    return {
+        "type": "state",
+        "time": BASE_TIME + timedelta(seconds=second),
+        "entity_id": entity_id,
+        "state": "",
+        "value": value,
+        "attributes": {},
+    }
+
+
+@pytest.mark.asyncio
+async def test_e2e_state_queued_before_rename_follows_it(hass, writer, db):
+    """A state still queued when the rename runs lands under the new name.
+
+    Home Assistant records a reading under the old entity_id, then the rename
+    happens before Scribe's next flush. The reading belongs to the renamed
+    entity; resolving it by its old name after the rename found no row and
+    created a fresh, registry-less one — that reading was then missing from
+    the renamed entity's history, stranded under a name nothing uses.
+    """
+    await register_entity(hass, "sensor.scribe_new", "uid-new")
+    await sync_metadata(writer, hass, "sensor.scribe_new")
+    await write_states(writer, "sensor.scribe_new", 3, start=0)
+    new_id, _ = await entity_rows(db, "sensor.scribe_new")
+
+    writer._queue.append(_queued_state("sensor.scribe_new", 10, 22.5))
+    await writer.rename_entity("sensor.scribe_new", "sensor.scribe_kitchen")
+    await writer._flush()
+
+    assert await entity_rows(db, "sensor.scribe_kitchen") == (new_id, 4)
+    assert await entity_rows(db, "sensor.scribe_new") == (None, 0)
+
+
+@pytest.mark.asyncio
+async def test_e2e_state_in_flight_during_rename_follows_it(hass, writer, db):
+    """Same, when the flush has already drained the queue as the rename runs.
+
+    The flush drains the queue, then splits the batch in an executor before
+    resolving entity_ids: a rename landing in that window must still win.
+    """
+    await register_entity(hass, "sensor.scribe_new", "uid-new")
+    await sync_metadata(writer, hass, "sensor.scribe_new")
+    await write_states(writer, "sensor.scribe_new", 3, start=0)
+    new_id, _ = await entity_rows(db, "sensor.scribe_new")
+
+    writer._queue.append(_queued_state("sensor.scribe_new", 10, 22.5))
+    flush = asyncio.create_task(writer._flush())
+    rename = asyncio.create_task(
+        writer.rename_entity("sensor.scribe_new", "sensor.scribe_kitchen")
+    )
+    await asyncio.gather(flush, rename)
+
+    assert await entity_rows(db, "sensor.scribe_kitchen") == (new_id, 4)
+    assert await entity_rows(db, "sensor.scribe_new") == (None, 0)
+
+
+@pytest.mark.asyncio
+async def test_e2e_refused_rename_leaves_queued_states_alone(hass, writer, db):
+    """A refused rename moves nothing — queued states keep their entity."""
+    await register_entity(hass, "sensor.scribe_a", "uid-a")
+    await sync_metadata(writer, hass, "sensor.scribe_a")
+    await register_entity(hass, "sensor.scribe_b", "uid-b")
+    await sync_metadata(writer, hass, "sensor.scribe_b")
+    a_id, _ = await entity_rows(db, "sensor.scribe_a")
+
+    writer._queue.append(_queued_state("sensor.scribe_a", 10, 1.0))
+    await writer.rename_entity("sensor.scribe_a", "sensor.scribe_b")
+    await writer._flush()
+
+    assert await entity_rows(db, "sensor.scribe_a") == (a_id, 1)
+    assert (await entity_rows(db, "sensor.scribe_b"))[1] == 0

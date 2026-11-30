@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **The last readings before a rename are no longer split from the entity's history**: Scribe writes states in batches, every few seconds. A reading recorded under the old name and still waiting for its batch when the entity was renamed was written after the rename, under a name that no longer existed: Scribe created a new row for that name, with no link to any entity, and the reading was missing from the renamed entity's history. It happened when a replaced device takes back the name of the one it replaces, the very case the history merge is for: the new device's last reading under its temporary name was left behind. States still waiting under the old name now follow the rename, and a batch being written finishes before a rename starts.
+
 ## [4.6.1] - 2026-11-23
 
 ### Fixed
