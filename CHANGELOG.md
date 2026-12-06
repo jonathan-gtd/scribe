@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Documentation
+- **The README creates the database as UTF8**: `CREATE DATABASE scribe` takes the server's default encoding, which is `SQL_ASCII` on a server initialized with the C locale. Scribe cannot store `°C` or any other non-ASCII character in such a database, and every batch holding one is refused. The command now says `ENCODING 'UTF8' TEMPLATE template0`, with a line on why and on checking an existing database, in the five languages.
+
 ## [4.6.2] - 2026-11-30
 
 ### Fixed
