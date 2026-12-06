@@ -805,13 +805,22 @@ class ScribeWriter:
                 # Home Assistant attributes are dicts; encoding them through
                 # asyncpg's own jsonb codec avoids a round trip through Python
                 # string serialization on every row.
+                #
+                # Non-ASCII characters go out as UTF-8, not as \uXXXX escapes:
+                # a database created with the SQL_ASCII encoding refuses any
+                # escape above U+007F ("Unicode escape value could not be
+                # translated"), and one "°C" fails the whole batch. Raw UTF-8
+                # is stored as-is there, and is what UTF8 databases store anyway.
                 await conn.set_type_codec(
                     "jsonb",
                     encoder=lambda x: (
                         b"\x01"
-                        + json.dumps(x, cls=JSONEncoder, default=_json_default).encode(
-                            "utf-8"
-                        )
+                        + json.dumps(
+                            x,
+                            cls=JSONEncoder,
+                            default=_json_default,
+                            ensure_ascii=False,
+                        ).encode("utf-8")
                     ),
                     decoder=lambda x: json.loads(x[1:].decode("utf-8")),
                     schema="pg_catalog",

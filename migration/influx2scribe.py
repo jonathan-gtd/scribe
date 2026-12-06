@@ -168,7 +168,7 @@ def _read_chunk(query_api, pg_cur, current_start, current_end) -> list:
                     ensure_metadata_id(pg_cur, entity_id),
                     pg_state,
                     pg_value,
-                    json.dumps(_record_attributes(record)),
+                    json.dumps(_record_attributes(record), ensure_ascii=False),
                 )
             )
     return batch
@@ -203,6 +203,7 @@ def migrate():
             database=SCRIBE_DB,
             user=SCRIBE_USER,
             password=SCRIBE_PASS,
+            client_encoding="UTF8",
         )
         pg_cur = pg_conn.cursor()
         logging.info("Connected to Scribe (PostgreSQL).")

@@ -337,7 +337,9 @@ async def reconnect(writer):
             "jsonb",
             encoder=lambda x: (
                 b"\x01"
-                + json.dumps(x, cls=JSONEncoder, default=_json_default).encode("utf-8")
+                + json.dumps(
+                    x, cls=JSONEncoder, default=_json_default, ensure_ascii=False
+                ).encode("utf-8")
             ),
             decoder=lambda x: json.loads(x[1:].decode("utf-8")),
             schema="pg_catalog",

@@ -93,14 +93,21 @@ def ensure_metadata_id(pg_cur_scribe, entity_id):
 
 
 def _clean_attributes(attributes) -> str:
-    """Serialize LTSS attributes, stripping null bytes from keys and values."""
+    """Serialize LTSS attributes, stripping null bytes from keys and values.
+
+    Non-ASCII characters stay raw UTF-8 (issue #119): a database created with
+    the SQL_ASCII encoding refuses a jsonb escape such as \u00b0, and one
+    "°C" fails the whole chunk. The connections ask for UTF8 for the same
+    reason — left to follow SQL_ASCII, psycopg2 cannot send "é" at all.
+    """
     if not isinstance(attributes, dict):
         return json.dumps({})
     return json.dumps(
         {
             clean_null_bytes(k): clean_null_bytes(v) if isinstance(v, str) else v
             for k, v in attributes.items()
-        }
+        },
+        ensure_ascii=False,
     )
 
 
@@ -168,6 +175,7 @@ def migrate():
             database=SCRIBE_DB,
             user=SCRIBE_USER,
             password=SCRIBE_PASS,
+            client_encoding="UTF8",
         )
         scribe_cur = scribe_conn.cursor()
         logging.info("Connected to Scribe (Destination).")
@@ -185,6 +193,7 @@ def migrate():
             database=LTSS_DB,
             user=LTSS_USER,
             password=LTSS_PASS,
+            client_encoding="UTF8",
         )
         # Use simple cursor for queries
         logging.info("Connected to LTSS (Source).")

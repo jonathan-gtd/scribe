@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **A database created with the `SQL_ASCII` encoding now records non-ASCII attributes (#119)**: Scribe sent attributes as JSON with every non-ASCII character escaped — `"°C"` went out as `"\u00b0C"` — and PostgreSQL must translate such an escape into the database encoding, which `SQL_ASCII` cannot do above U+007F. One `°C`, `µg/m³` or accented name in a batch failed the whole batch, again at every retry, until the buffer overflowed. Attributes now go out as UTF-8, which such a database stores as it comes and a UTF8 database stores exactly as before. The three migration scripts failed the same way, chunk after chunk; they now write UTF-8 too, and ask psycopg2 for UTF8 on every connection, without which it could not send `é` at all. `recorder2scribe` also turns the `\uXXXX` escapes older Home Assistant versions left in the recorder's attributes back into UTF-8. Reported by @pmajkutewicz.
+
 ## [4.6.2] - 2026-11-30
 
 ### Fixed

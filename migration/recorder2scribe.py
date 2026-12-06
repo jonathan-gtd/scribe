@@ -10,6 +10,7 @@ See `.env.example` for an example configuration of the required environment
 variables.
 """
 
+import json
 import os
 import sys
 import logging
@@ -117,6 +118,22 @@ def ensure_metadata_id(pg_cur_scribe, entity_id):
     return metadata_id
 
 
+def _utf8_attributes(shared_attrs):
+    """The recorder's attribute text, with \\uXXXX escapes turned back into UTF-8.
+
+    Home Assistant writes attributes with orjson, which keeps "°C" as is, but
+    rows from older versions may hold "\\u00b0C". A database created with
+    the SQL_ASCII encoding refuses such an escape and the whole chunk with it
+    (issue #119), so only those rows are decoded and written back raw.
+    """
+    if not shared_attrs or "\\u" not in shared_attrs:
+        return shared_attrs
+    try:
+        return json.dumps(json.loads(shared_attrs), ensure_ascii=False)
+    except ValueError:
+        return shared_attrs
+
+
 def _read_chunk(cur_recorder, pg_cur_scribe, placeholder, current_start, current_end):
     """Read one time window from the recorder and turn it into states_raw rows."""
     cur_recorder.execute(
@@ -147,7 +164,7 @@ def _read_chunk(cur_recorder, pg_cur_scribe, placeholder, current_start, current
                 ensure_metadata_id(pg_cur_scribe, clean_null_bytes(entity_id)),
                 pg_state,
                 pg_value,
-                attributes,
+                _utf8_attributes(attributes),
             )
         )
     return batch
@@ -189,6 +206,7 @@ def _connect_recorder():
                 database=RECORDER_DB,
                 user=RECORDER_USER,
                 password=RECORDER_PASS,
+                client_encoding="UTF8",
             )
         except Exception as e:
             sys.exit(f"Failed to connect to Recorder Postgres: {e}")
@@ -229,6 +247,7 @@ def migrate():
             database=SCRIBE_DB,
             user=SCRIBE_USER,
             password=SCRIBE_PASS,
+            client_encoding="UTF8",
         )
         pg_cur_scribe = pg_conn_scribe.cursor()
         logging.info("Connected to Scribe (PostgreSQL).")
