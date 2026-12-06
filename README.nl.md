@@ -99,7 +99,7 @@ docker run -d --name timescaledb -p 5432:5432 -e POSTGRES_PASSWORD=password time
 Maak de database en de gebruiker aan:
 
 ```sql
-CREATE DATABASE scribe;
+CREATE DATABASE scribe ENCODING 'UTF8' TEMPLATE template0;
 CREATE USER scribe WITH PASSWORD 'password';
 GRANT ALL PRIVILEGES ON DATABASE scribe TO scribe;
 
@@ -107,6 +107,8 @@ GRANT ALL PRIVILEGES ON DATABASE scribe TO scribe;
 CREATE EXTENSION IF NOT EXISTS timescaledb;
 GRANT ALL ON SCHEMA public TO scribe;
 ```
+
+`ENCODING 'UTF8'` is belangrijk: zonder die optie krijgt de database de standaardcodering van de server, `SQL_ASCII` op een server die met de C-locale is geïnitialiseerd, en dan kan Scribe er geen `°C` of ander niet-ASCII-teken in opslaan. Controleer een bestaande database met `SHOW server_encoding;`.
 
 </details>
 
