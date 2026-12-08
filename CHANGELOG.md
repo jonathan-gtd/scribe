@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- **A long reader of the database no longer stops Scribe from starting (#122)**: each start, Scribe enabled compression on its hypertables again, with an `ALTER TABLE` that takes an exclusive lock even when nothing changes. A backup or report reading `states_raw` at that moment made it wait as long as the reader ran; past Home Assistant's bootstrap timeout the entry was cancelled and recorded nothing until the next restart. While it waited, every new query on `states_raw` queued behind it as well. Compression is now set only when the database does not already have Scribe's settings. Every statement that builds the schema at startup now waits at most 10 seconds for a lock: a view or summary in use is kept as it is, and compression that could not be enabled is enabled at the next start. Reported by @umrath.
+
 ### Documentation
 - **The README creates the database as UTF8**: `CREATE DATABASE scribe` takes the server's default encoding, which is `SQL_ASCII` on a server initialized with the C locale. Scribe cannot store `°C` or any other non-ASCII character in such a database, and every batch holding one is refused. The command now says `ENCODING 'UTF8' TEMPLATE template0`, with a line on why and on checking an existing database, in the five languages.
 
