@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **Starting Scribe no longer locks its views**: each start replaced the `states` view and, when summaries are on, `states_hourly` and `states_daily`, so that a new definition reaches existing installations. The definition almost never changes, but replacing a view takes an exclusive lock on it: the start waited for every query running through the view, and held up every query that came after — up to 10 seconds since 4.6.2. A view is now compared with Scribe's definition first and replaced only when it differs. Follows #122.
+
 ## [4.6.2] - 2026-12-08
 
 ### Fixed

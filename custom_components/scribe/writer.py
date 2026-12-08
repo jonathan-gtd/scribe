@@ -235,6 +235,10 @@ _BOUNDED_LOCK_WAIT: contextvars.ContextVar[bool] = contextvars.ContextVar(
 )
 
 
+class _ProbeDone(Exception):
+    """Raised to roll back a transaction opened only to look at something."""
+
+
 def _is_lock_timeout(exc: BaseException) -> bool:
     """True when a statement gave up waiting for a lock (`lock_timeout`)."""
     return getattr(exc, "sqlstate", None) == "55P03"
@@ -1604,7 +1608,7 @@ class ScribeWriter:
                 self.table_name_states,
             )
             view = self._qualified(self.table_name_states)
-            definition = f"""{view} AS
+            body = """
                 WITH drive AS MATERIALIZED (
                     -- Only the two columns the view projects. `SELECT *`
                     -- materialized every entity's `capabilities` jsonb as well
@@ -1622,8 +1626,19 @@ class ScribeWriter:
                 CROSS JOIN LATERAL (
                     SELECT * FROM states_raw s
                     WHERE s.metadata_id = e.id
-                ) s;
+                ) s
             """
+            definition = f"{view} AS {body}"
+            # Left alone when it already reads this: replacing it takes an
+            # exclusive lock on the view, which waits for every query running
+            # through it and holds up every query that comes after (#122).
+            if await self._view_is_current(conn, view, body):
+                _LOGGER.debug(
+                    "[writer._init_states_view] View '%s' is up to date",
+                    self.table_name_states,
+                )
+                self._clear_issue(ISSUE_VIEW_FAILED)
+                return
             # Replaced in place, not dropped: privileges belong to the view
             # itself, so a DROP took every GRANT a user had made on it with it
             # — and, through CASCADE, every view of theirs built on it — on
@@ -1680,6 +1695,45 @@ class ScribeWriter:
                 },
                 severity=ir.IssueSeverity.ERROR,
             )
+
+    async def _view_is_current(self, conn, view: str, body: str) -> bool:
+        """Whether `view` already reads `body`, so replacing it changes nothing.
+
+        Each start used to replace Scribe's views so that a new definition
+        reaches existing installations, and almost every time it was the same
+        one. Comparing the SQL text would not work: PostgreSQL keeps a parsed
+        query, not the text. So `body` is turned into a temporary view, and
+        both are printed back by `pg_get_viewdef` — the same printer, in the
+        same session, so an unchanged definition prints identically. The
+        temporary view only takes shared locks, and is rolled back.
+
+        Any failure — no TEMP privilege, no such view — reads as False, and
+        the view is replaced as before.
+        """
+        current = False
+        try:
+            async with conn.transaction():
+                await conn.execute(f"CREATE TEMPORARY VIEW scribe_view_probe AS {body}")
+                current = bool(
+                    await conn.fetchval(
+                        "SELECT pg_get_viewdef(to_regclass($1)) = "
+                        "pg_get_viewdef('pg_temp.scribe_view_probe'::regclass)",
+                        view,
+                    )
+                )
+                raise _ProbeDone
+        except _ProbeDone:
+            pass
+        except Exception as e:
+            _LOGGER.debug(
+                "[writer._view_is_current] Could not compare %s with its "
+                "definition: %s (%s)",
+                view,
+                e,
+                type(e).__name__,
+            )
+            return False
+        return current
 
     async def _init_states_function(self, conn):
         """Create `<states>_for(entity_id)`, for the queries the view cannot make fast.
@@ -3343,13 +3397,14 @@ class ScribeWriter:
 
             # What people query is entity_id, not metadata_id — the same
             # reason `states` exists over `states_raw`.
-            await conn.execute(f"""
-                CREATE OR REPLACE VIEW {rollup.view} AS
+            body = f"""
                 SELECT e.entity_id, r.bucket, r.value_avg, r.value_min,
                        r.value_max, r.samples
                 FROM {rollup.aggregate} r
                 JOIN entities e ON e.id = r.metadata_id
-            """)
+            """
+            if not await self._view_is_current(conn, rollup.view, body):
+                await conn.execute(f"CREATE OR REPLACE VIEW {rollup.view} AS {body}")
 
     async def _drop_rollups(self):
         """Remove the summaries, if this database has any.
