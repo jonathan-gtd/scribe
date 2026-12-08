@@ -85,15 +85,13 @@ async def test_a_reader_of_states_raw_does_not_hold_up_startup(hass, clean_db):
 
 
 @pytest.mark.asyncio
-async def test_a_reader_of_the_views_does_not_fail_startup(hass, clean_db):
-    """Views are replaced at each start; one in use is kept, not reported."""
+async def test_a_reader_of_the_views_does_not_hold_up_startup(hass, clean_db):
+    """Views that already read what Scribe would write are not replaced."""
     await _prepared_database(hass, enable_rollups=True)
     reader = await _reader("states", "states_hourly", "states_daily", "states_raw")
     w = make_writer(hass, enable_rollups=True)
-    w.startup_lock_timeout = "1s"
     try:
-        # Three views, one second each at most.
-        await _timed_start(w, NO_WAIT + 3)
+        await _timed_start(w, NO_WAIT)
         assert w._connected
         assert _issue(hass, ISSUE_SCHEMA_FAILED) is None
         assert _issue(hass, ISSUE_VIEW_FAILED) is None
@@ -102,12 +100,58 @@ async def test_a_reader_of_the_views_does_not_fail_startup(hass, clean_db):
         await w.stop()
         await _release(reader)
 
-    # The views were kept, not dropped.
+
+# The states view as an older release could have left it: same columns, other
+# query. CREATE OR REPLACE accepts it, and a start has to bring it up to date.
+_OLD_STATES_VIEW = """
+    CREATE OR REPLACE VIEW states AS
+    SELECT s.time, e.entity_id, s.state, s.value, s.attributes
+    FROM states_raw s JOIN entities e ON e.id = s.metadata_id
+"""
+
+
+async def _states_view_is_scribes(conn):
+    return "MATERIALIZED" in await conn.fetchval("SELECT pg_get_viewdef('states')")
+
+
+@pytest.mark.asyncio
+async def test_a_changed_view_in_use_is_kept_then_replaced(hass, clean_db):
+    """A view that must change but is in use: bounded wait, kept, replaced later."""
+    await _prepared_database(hass)
     conn = await asyncpg.connect(DSN)
     try:
+        await conn.execute(_OLD_STATES_VIEW)
+    finally:
+        await conn.close()
+
+    reader = await _reader("states", "states_raw")
+    w = make_writer(hass)
+    w.startup_lock_timeout = "1s"
+    try:
+        await _timed_start(w, NO_WAIT)
+        assert w._connected
+        assert _issue(hass, ISSUE_SCHEMA_FAILED) is None
+        assert _issue(hass, ISSUE_VIEW_FAILED) is None
+    finally:
+        await w.stop()
+        await _release(reader)
+
+    conn = await asyncpg.connect(DSN)
+    try:
+        assert not await _states_view_is_scribes(conn)
         assert await conn.fetchval("SELECT count(*) FROM states") == 5
-        for view in ("states_hourly", "states_daily"):
-            assert await conn.fetchval(f"SELECT to_regclass('{view}') IS NOT NULL")
+    finally:
+        await conn.close()
+
+    # Nobody in the way: the next start replaces it.
+    w = make_writer(hass)
+    try:
+        await w.start()
+    finally:
+        await w.stop()
+    conn = await asyncpg.connect(DSN)
+    try:
+        assert await _states_view_is_scribes(conn)
     finally:
         await conn.close()
 
