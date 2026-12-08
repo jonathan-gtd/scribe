@@ -10,6 +10,7 @@ dependency which is not available on Python 3.14 / Alpine Linux (Home Assistant 
 
 import logging
 import asyncio
+import contextvars
 from dataclasses import dataclass
 import re
 import ssl
@@ -215,6 +216,29 @@ LEGACY_MIGRATION_VERSION = "3.8"
 # Per-table: states and events carry their own retention setting, so each one
 # reports (and retires) its own failure.
 ISSUE_RETENTION_FAILED = "retention_failed_{table}"
+
+# How long a statement run while the schema is built may wait for a lock.
+# Every one of them is checked at each start, and most take an exclusive lock
+# when they do run — behind a long reader (a backup, a report scanning
+# states_raw) one used to wait for as long as that reader ran, holding Home
+# Assistant's setup past its bootstrap timeout, which cancels the entry until
+# the next restart (#122). A waiting exclusive lock also queues every new
+# reader of the table behind it. Past this, the step gives up and the next
+# start tries again.
+STARTUP_LOCK_TIMEOUT = "10s"
+
+# Set while `init_db` runs, read by the pool's `setup` hook: only the
+# connections that build the schema get the bound, not the writes and queries
+# that share the pool.
+_BOUNDED_LOCK_WAIT: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "scribe_bounded_lock_wait", default=False
+)
+
+
+def _is_lock_timeout(exc: BaseException) -> bool:
+    """True when a statement gave up waiting for a lock (`lock_timeout`)."""
+    return getattr(exc, "sqlstate", None) == "55P03"
+
 
 # How many consecutive failed flushes before bothering the user: a single
 # failure is a blip (a restart, a brief network drop) and self-heals.
@@ -569,6 +593,8 @@ class ScribeWriter:
         self.enable_table_users = config.enable_table_users
         self.enable_stats_io = config.enable_stats_io
         self.enable_rollups = config.enable_rollups
+        # Not a setting: an attribute so tests can shorten it.
+        self.startup_lock_timeout = STARTUP_LOCK_TIMEOUT
         self.query_timeout = config.query_timeout
         self.query_max_rows = config.query_max_rows
 
@@ -786,6 +812,19 @@ class ScribeWriter:
             return None
         return {"search_path": f'"{self.db_schema}", public'}
 
+    async def _setup_connection(self, conn):
+        """Bound lock waits on a connection taken to build the schema.
+
+        Runs at every acquire. A plain `SET` is enough: asyncpg sends
+        `RESET ALL` when the connection goes back to the pool, so the bound
+        ends with the statement that needed it.
+        """
+        if _BOUNDED_LOCK_WAIT.get():
+            await conn.execute(
+                "SELECT set_config('lock_timeout', $1, false)",
+                self.startup_lock_timeout,
+            )
+
     async def _connect(self) -> bool:
         """Create the connection pool and build the schema. False if unreachable.
 
@@ -824,6 +863,7 @@ class ScribeWriter:
                 max_size=10,
                 ssl=ssl_arg,
                 init=_init_connection,
+                setup=self._setup_connection,
                 server_settings=self._server_settings(),
             )
             self._engine = self._pool
@@ -1303,6 +1343,18 @@ class ScribeWriter:
                 )
 
     async def init_db(self):
+        """Initialize database tables, never waiting long for a lock.
+
+        See STARTUP_LOCK_TIMEOUT: each connection taken from here on, until
+        this returns, gives up on a lock after that long.
+        """
+        token = _BOUNDED_LOCK_WAIT.set(True)
+        try:
+            await self._init_db()
+        finally:
+            _BOUNDED_LOCK_WAIT.reset(token)
+
+    async def _init_db(self):
         """Initialize database tables."""
         _LOGGER.debug("[writer.init_db] Initializing database...")
         if not self._pool:
@@ -1509,7 +1561,18 @@ class ScribeWriter:
                 "the primary key on (metadata_id, time) already serves those "
                 "queries, and maintaining both slows every write."
             )
-            await conn.execute(f"DROP INDEX IF EXISTS {legacy_index}")
+            try:
+                async with conn.transaction():
+                    await conn.execute(f"DROP INDEX IF EXISTS {legacy_index}")
+            except Exception as e:
+                # The index costs writes, not correctness: one that is in use
+                # stays until a start finds states_raw free.
+                if not _is_lock_timeout(e):
+                    raise
+                _LOGGER.info(
+                    "[writer._init_states_table] states_raw is in use; "
+                    "states_raw_meta_time_idx is dropped at a later start."
+                )
 
         # 2. The view is created separately: `_init_states_view` refuses to
         # replace a *table* that happens to carry the configured name.
@@ -1570,6 +1633,17 @@ class ScribeWriter:
                 async with conn.transaction():
                     await conn.execute(f"CREATE OR REPLACE VIEW {definition}")
             except Exception as e:
+                # Only a view that exists can be in use. It keeps working as
+                # it is, and the next start replaces it.
+                if _is_lock_timeout(e):
+                    _LOGGER.warning(
+                        "[writer._init_states_view] The '%s' view is in use by "
+                        "another session; it is left as it is and replaced at "
+                        "the next start.",
+                        self.table_name_states,
+                    )
+                    self._clear_issue(ISSUE_VIEW_FAILED)
+                    return
                 # 42P16: the existing view has other columns than these, which
                 # CREATE OR REPLACE cannot drop, rename or retype. Only then is
                 # it dropped, and its grants with it.
@@ -1720,10 +1794,14 @@ class ScribeWriter:
                 context_parent_id TEXT
             );
         """)
-        await conn.execute(f"""
-            CREATE INDEX IF NOT EXISTS {self.table_name_events}_type_time_idx
-            ON {self.table_name_events} (event_type, time DESC);
-        """)
+        # Looked up first: `IF NOT EXISTS` only checks the name after taking
+        # its lock on the table, and at every start that is a wait for nothing.
+        index = self._qualified(f"{self.table_name_events}_type_time_idx")
+        if await conn.fetchval(f"SELECT to_regclass('{index}') IS NULL"):
+            await conn.execute(f"""
+                CREATE INDEX IF NOT EXISTS {self.table_name_events}_type_time_idx
+                ON {self.table_name_events} (event_type, time DESC);
+            """)
 
     async def _init_users_table(self, conn):
         """Initialize users table."""
@@ -2219,28 +2297,43 @@ class ScribeWriter:
                 type(e).__name__,
             )
 
-        # Enable compression
+        # Enable compression — only when the table does not already compress
+        # this way: the ALTER takes an exclusive lock on the hypertable at
+        # every start, for a change that is almost never one (#122).
         try:
-            _LOGGER.debug(
-                "[writer._init_hypertable] Enabling compression for %s (segment_by=%s)...",
-                table_name,
-                segment_by,
-            )
-            async with self._pool.acquire() as conn:
-                await conn.execute(f"""
-                    ALTER TABLE {table_name} SET (
-                        timescaledb.compress,
-                        timescaledb.compress_segmentby = '{segment_by}',
-                        timescaledb.compress_orderby = 'time DESC'
-                    );
-                """)
+            if await self._compression_configured(table_name, segment_by):
+                _LOGGER.debug(
+                    "[writer._init_hypertable] Compression already set up for %s",
+                    table_name,
+                )
+            else:
+                _LOGGER.debug(
+                    "[writer._init_hypertable] Enabling compression for %s (segment_by=%s)...",
+                    table_name,
+                    segment_by,
+                )
+                async with self._pool.acquire() as conn:
+                    await conn.execute(f"""
+                        ALTER TABLE {table_name} SET (
+                            timescaledb.compress,
+                            timescaledb.compress_segmentby = '{segment_by}',
+                            timescaledb.compress_orderby = 'time DESC'
+                        );
+                    """)
         except Exception as e:
-            _LOGGER.debug(
-                "[writer._init_hypertable] Compression enable failed for %s: %s (%s)",
-                table_name,
-                e,
-                type(e).__name__,
-            )
+            if _is_lock_timeout(e):
+                _LOGGER.warning(
+                    "[writer._init_hypertable] %s is in use by another session: "
+                    "compression is set up at the next start.",
+                    table_name,
+                )
+            else:
+                _LOGGER.debug(
+                    "[writer._init_hypertable] Compression enable failed for %s: %s (%s)",
+                    table_name,
+                    e,
+                    type(e).__name__,
+                )
 
         # Chunk size and compression policy, kept in sync with the settings
         await self._apply_chunk_interval(table_name)
@@ -2254,6 +2347,49 @@ class ScribeWriter:
         # Retention (drops chunks) — always last, and reported to the user
         # when it fails, unlike the best-effort steps above.
         await self._apply_retention_policy(table_name, retention)
+
+    async def _compression_configured(self, table_name: str, segment_by: str) -> bool:
+        """Whether the table already compresses as `_init_hypertable` sets it.
+
+        Segmented by `segment_by` alone, ordered by `time` descending alone.
+        Anything else — compression off, other columns, a catalog this
+        TimescaleDB does not have — reads as False, and the ALTER runs.
+        """
+        try:
+            return bool(
+                await self._fetchval(
+                    """
+                    SELECT coalesce(
+                        bool_or(h.compression_enabled)
+                        AND array_agg(s.attname::text ORDER BY s.segmentby_column_index)
+                            FILTER (WHERE s.segmentby_column_index IS NOT NULL)
+                            = ARRAY[$3::text]
+                        AND array_agg(s.attname::text ORDER BY s.orderby_column_index)
+                            FILTER (WHERE s.orderby_column_index IS NOT NULL)
+                            = ARRAY['time']
+                        AND bool_and(NOT s.orderby_asc)
+                            FILTER (WHERE s.orderby_column_index IS NOT NULL),
+                        false)
+                    FROM timescaledb_information.hypertables h
+                    JOIN timescaledb_information.compression_settings s
+                      ON s.hypertable_schema = h.hypertable_schema
+                     AND s.hypertable_name = h.hypertable_name
+                    WHERE h.hypertable_name = $1 AND h.hypertable_schema = $2
+                    """,
+                    table_name,
+                    self.active_schema,
+                    segment_by,
+                )
+            )
+        except Exception as e:
+            _LOGGER.debug(
+                "[writer._compression_configured] %s: could not read the "
+                "compression settings: %s (%s)",
+                table_name,
+                e,
+                type(e).__name__,
+            )
+            return False
 
     async def _verify_storage_features(self, table_name: str):
         """Check that chunking and compression are actually in place.
@@ -3142,6 +3278,15 @@ class ScribeWriter:
                 ", ".join(rollup.view for rollup in _ROLLUPS),
             )
         except Exception as e:
+            if _is_lock_timeout(e):
+                # Only summaries that exist can be in use: they keep working,
+                # and the next start brings them up to date.
+                _LOGGER.warning(
+                    "[writer._init_rollups] The summaries are in use by another "
+                    "session; they are left as they are until the next start."
+                )
+                self._clear_issue(ISSUE_ROLLUPS_FAILED)
+                return
             _LOGGER.error(
                 "[writer._init_rollups] Could not build the summaries: %s (%s)",
                 e,
