@@ -29,6 +29,7 @@
         "data": {
           "record_states": "Grabar cambios de estado",
           "record_events": "Grabar eventos",
+          "record_state_context": "Registrar el contexto de los cambios de estado",
           "include_domains": "Incluir dominios",
           "exclude_domains": "Excluir dominios",
           "include_entities": "Incluir entidades",
@@ -44,6 +45,7 @@
         "data_description": {
           "record_states": "Escribir cada cambio de estado en TimescaleDB",
           "record_events": "Write Home Assistant events to TimescaleDB",
+          "record_state_context": "Guardar qué causó cada cambio de estado (un usuario, una automatización, el propio dispositivo) en tres columnas de states_raw que se unen con la tabla events. Desactivado por defecto: ocupa espacio adicional.",
           "include_domains": "Only record entities from these domains.",
           "exclude_domains": "No registrar nunca entidades de estos dominios",
           "include_entities": "Only record these specific entities.",

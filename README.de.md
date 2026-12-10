@@ -138,6 +138,7 @@ scribe:
   # Was es aufzeichnet
   record_states: true           # Zustandsänderungen
   record_events: false          # Home-Assistant-Ereignisse (Automationen, Skripte…)
+  record_state_context: false   # was jede Zustandsänderung ausgelöst hat
   include_domains: []           # leer = alle Domains
   include_entities: []          # leer = alle Entitäten
   include_entity_globs: []      # z. B. sensor.wetter_*
@@ -202,6 +203,7 @@ scribe:
 | `retention_events` | **Löscht** Ereignisverlauf, der älter ist als dieses Intervall. Leer (Standard) behält alles. Siehe *Aufbewahrung* weiter unten. |
 | `record_states` | Ob Zustandsänderungen aufgezeichnet werden. |
 | `record_events` | Ob Ereignisse aufgezeichnet werden. |
+| `record_state_context` | Zusätzlich aufzeichnen, was jede Zustandsänderung ausgelöst hat — ein Benutzer, eine Automation, das Gerät selbst — in den Spalten `context_id`, `context_user_id` und `context_parent_id` von `states_raw`, die sich mit denselben Spalten von `events` verknüpfen lassen. Standardmäßig aus: drei Spalten mehr in der größten Tabelle. Ausschalten beendet das Schreiben und behält, was aufgezeichnet wurde. Siehe [Datenstruktur](docs/data-structure.md#where-a-state-change-came-from). |
 | `batch_size` | Anzahl der Einträge, die gepuffert werden, bevor in die Datenbank geschrieben wird. |
 | `flush_interval` | Sekunden, bevor ein unvollständiger Stapel trotzdem geschrieben wird (Standard `30`). Jeder Schreibvorgang ist eine Transaktion: ein kurzes Intervall schreibt jeweils eine Handvoll Zeilen, statt sie zu bündeln, ein langes riskiert nur das letzte Intervall an Historie — und auch nur, wenn Home Assistant abgeschossen wird. |
 | `max_queue_size` | Maximale Anzahl an Einträgen im Speicher, bevor neue verworfen werden. |

@@ -58,6 +58,10 @@ def _writer_state(writer) -> dict[str, Any]:
         "recording": {
             "states": writer.record_states,
             "events": writer.record_events,
+            # Asked for, and actually written: they differ when the columns
+            # could not be added to states_raw at this start.
+            "state_context": writer.record_state_context,
+            "state_context_written": writer._state_context_columns,
             "batch_size": writer.batch_size,
             "flush_interval": writer.flush_interval,
         },

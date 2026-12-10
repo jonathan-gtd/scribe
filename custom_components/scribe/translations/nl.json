@@ -29,6 +29,7 @@
         "data": {
           "record_states": "Statusveranderingen opnemen",
           "record_events": "Gebeurtenissen opnemen",
+          "record_state_context": "Context van toestandswijzigingen opnemen",
           "include_domains": "Domeinen opnemen",
           "exclude_domains": "Domeinen uitsluiten",
           "include_entities": "Entiteiten opnemen",
@@ -44,6 +45,7 @@
         "data_description": {
           "record_states": "Elke toestandswijziging naar TimescaleDB schrijven",
           "record_events": "Write Home Assistant events to TimescaleDB",
+          "record_state_context": "Bewaar wat elke toestandswijziging veroorzaakte (een gebruiker, een automatisering, het apparaat zelf) in drie kolommen van states_raw die aansluiten op de tabel events. Standaard uit: het kost extra ruimte.",
           "include_domains": "Only record entities from these domains.",
           "exclude_domains": "Entiteiten uit deze domeinen nooit opnemen",
           "include_entities": "Only record these specific entities.",

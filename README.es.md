@@ -138,6 +138,7 @@ scribe:
   # Qué registra
   record_states: true           # los cambios de estado
   record_events: false          # los eventos de Home Assistant (automatizaciones, scripts…)
+  record_state_context: false   # qué causó cada cambio de estado
   include_domains: []           # vacío = todos los dominios
   include_entities: []          # vacío = todas las entidades
   include_entity_globs: []      # p. ej. sensor.tiempo_*
@@ -202,6 +203,7 @@ scribe:
 | `retention_events` | **Elimina** el historial de eventos más antiguo que este intervalo. Vacío (por defecto) conserva todo. Ver *Retención* más abajo. |
 | `record_states` | Registrar o no los cambios de estado. |
 | `record_events` | Registrar o no los eventos. |
+| `record_state_context` | Registrar también qué causó cada cambio de estado —un usuario, una automatización, el propio dispositivo— en las columnas `context_id`, `context_user_id` y `context_parent_id` de `states_raw`, que se unen con las mismas columnas de `events`. Desactivado por defecto: tres columnas más en la tabla más grande. Desactivarlo deja de escribirlas y conserva lo registrado. Ver [Estructura de datos](docs/data-structure.md#where-a-state-change-came-from). |
 | `batch_size` | Número de elementos que se acumulan antes de escribir en la base de datos. |
 | `flush_interval` | Segundos antes de que un lote incompleto se escriba igualmente (por defecto `30`). Cada volcado es una transacción: un intervalo corto escribe unas pocas filas cada vez en lugar de agruparlas, y uno largo solo arriesga el último intervalo de historial, y solo si Home Assistant muere. |
 | `max_queue_size` | Número máximo de elementos en memoria antes de descartar los nuevos. |

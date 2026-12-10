@@ -43,6 +43,8 @@ from .const import (
     DEFAULT_RECORD_STATES,
     CONF_RECORD_EVENTS,
     DEFAULT_RECORD_EVENTS,
+    CONF_RECORD_STATE_CONTEXT,
+    DEFAULT_RECORD_STATE_CONTEXT,
     CONF_BATCH_SIZE,
     DEFAULT_BATCH_SIZE,
     CONF_FLUSH_INTERVAL,
@@ -305,6 +307,10 @@ class ScribeOptionsFlowHandler(config_entries.OptionsFlow):
                 vol.Optional(
                     CONF_RECORD_EVENTS,
                     default=g(CONF_RECORD_EVENTS, DEFAULT_RECORD_EVENTS),
+                ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_RECORD_STATE_CONTEXT,
+                    default=g(CONF_RECORD_STATE_CONTEXT, DEFAULT_RECORD_STATE_CONTEXT),
                 ): selector.BooleanSelector(),
                 vol.Optional(
                     CONF_INCLUDE_DOMAINS, default=g(CONF_INCLUDE_DOMAINS, [])

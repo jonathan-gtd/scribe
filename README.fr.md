@@ -138,6 +138,7 @@ scribe:
   # Ce qu'il enregistre
   record_states: true           # les changements d'état
   record_events: false          # les événements Home Assistant (automatisations, scripts…)
+  record_state_context: false   # ce qui a causé chaque changement d'état
   include_domains: []           # vide = tous les domaines
   include_entities: []          # vide = toutes les entités
   include_entity_globs: []      # ex. sensor.meteo_*
@@ -202,6 +203,7 @@ scribe:
 | `retention_events` | **Supprime** l'historique des événements plus ancien que cet intervalle. Vide (défaut) : tout est conservé. Voir *Rétention* plus bas. |
 | `record_states` | Enregistrer ou non les changements d'état. |
 | `record_events` | Enregistrer ou non les événements. |
+| `record_state_context` | Enregistrer aussi ce qui a causé chaque changement d'état — un utilisateur, une automatisation, l'appareil lui-même — dans les colonnes `context_id`, `context_user_id` et `context_parent_id` de `states_raw`, qui se joignent aux mêmes colonnes d'`events`. Désactivé par défaut : trois colonnes de plus sur la plus grosse table. Le désactiver arrête de les écrire et conserve ce qui a été enregistré. Voir [Structure des données](docs/data-structure.md#where-a-state-change-came-from). |
 | `batch_size` | Nombre d'éléments mis en tampon avant écriture en base. |
 | `flush_interval` | Secondes avant qu'un lot incomplet soit écrit quand même (défaut `30`). Chaque envoi est une transaction : un intervalle court écrit quelques lignes à la fois au lieu de les regrouper, un intervalle long ne risque que le dernier intervalle d'historique, et seulement si Home Assistant est tué. |
 | `max_queue_size` | Nombre maximal d'éléments gardés en mémoire avant d'écarter les nouveaux. |
