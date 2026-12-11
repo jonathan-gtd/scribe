@@ -2,12 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [4.7.0] - 2026-12-11
 
 ### Added
-- **What caused a state change can be recorded with it (`record_state_context`)**: a state in Scribe could not be traced back to its origin — a user pressing a button, an automation, or the device changing on its own. `events` records the context of every event but skips `state_changed`, and `states_raw` had none. Turning the option on adds `context_id`, `context_user_id` and `context_parent_id` to `states_raw`, named and typed as in `events`, so `states_raw.context_id` joins `events.context_id` (`call_service`, `automation_triggered`, …) the way Home Assistant's own recorder keeps it on `states`. Off by default: three more columns on the largest table, mostly NULL apart from `context_id`. The columns are added at the first start with the option on, without rewriting the table, compressed history included; turning it off stops filling them and keeps what was recorded.
-
-## [4.6.3] - 2026-12-08
+- **What caused a state change can be recorded with it (`record_state_context`)**: a state in Scribe could not be traced back to its origin — a user pressing a button, an automation, or the device changing on its own. `events` records the context of every event but skips `state_changed`, and `states_raw` had none. Turning the option on adds `context_id`, `context_user_id` and `context_parent_id` to `states_raw`, named and typed as in `events`, so `states_raw.context_id` joins `events.context_id` (`call_service`, `automation_triggered`, …) the way Home Assistant's own recorder keeps it on `states`. Off by default: three more columns on the largest table, mostly NULL apart from `context_id`. The columns are added at the first start with the option on, without rewriting the table, compressed history included; turning it off stops filling them and keeps what was recorded. Contributed in #127 by @GeorgeBark.
 
 ### Fixed
 - **Starting Scribe no longer locks its views**: each start replaced the `states` view and, when summaries are on, `states_hourly` and `states_daily`, so that a new definition reaches existing installations. The definition almost never changes, but replacing a view takes an exclusive lock on it: the start waited for every query running through the view, and held up every query that came after — up to 10 seconds since 4.6.2. A view is now compared with Scribe's definition first and replaced only when it differs. Follows #122.
