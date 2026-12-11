@@ -27,6 +27,7 @@ CONF_EXCLUDE_LABELS = "exclude_labels"
 CONF_EXCLUDE_ATTRIBUTES = "exclude_attributes"
 CONF_RECORD_STATES = "record_states"
 CONF_RECORD_EVENTS = "record_events"
+CONF_RECORD_STATE_CONTEXT = "record_state_context"
 CONF_BATCH_SIZE = "batch_size"
 CONF_FLUSH_INTERVAL = "flush_interval"
 CONF_MAX_QUEUE_SIZE = "max_queue_size"
@@ -69,6 +70,10 @@ DEFAULT_DB_SCHEMA = ""
 DEFAULT_DB_SSL = False
 DEFAULT_RECORD_STATES = True
 DEFAULT_RECORD_EVENTS = False
+# The Home Assistant context of each state change — what caused it — in three
+# columns of states_raw named as in `events`, so the two join. Off by default:
+# three more columns on the largest table, for a question not everyone asks.
+DEFAULT_RECORD_STATE_CONTEXT = False
 DEFAULT_BATCH_SIZE = 500
 DEFAULT_FLUSH_INTERVAL = 30  # seconds
 DEFAULT_MAX_QUEUE_SIZE = 10000

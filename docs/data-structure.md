@@ -34,8 +34,13 @@ The core time-series table. Every state change recorded by Scribe ends up here. 
 | `state` | `text` | Raw state string (e.g. `"on"`, `"unavailable"`) |
 | `value` | `double precision` | Numeric value, if applicable |
 | `attributes` | `jsonb` | HA entity attributes at time of recording |
+| `context_id` | `text` | What caused the change: the Home Assistant context, as in `events`. Only with `record_state_context` |
+| `context_user_id` | `text` | The user behind it, when there is one → `users.user_id`. Only with `record_state_context` |
+| `context_parent_id` | `text` | The context that triggered it, for an automation or a script. Only with `record_state_context` |
 
 > `metadata_id` is the only link to the entity name. Always JOIN with `entities` to filter by `entity_id`.
+
+> The three `context_*` columns exist once `record_state_context` has been turned on, and are NULL for the states recorded before that. Turning the option off stops filling them; the columns and what they hold stay. See [Where a state change came from](#where-a-state-change-came-from).
 
 ---
 
@@ -308,6 +313,36 @@ WHERE a.name = 'Living Room'
 AND s.time > now() - interval '1 hour'
 ORDER BY s.time DESC;
 ```
+
+### Where a state change came from
+
+With `record_state_context: true`, each state carries the Home Assistant context of the change that set it, and `context_id` joins the same column of `events` (with `record_events: true`): the `call_service` behind it, the `automation_triggered` that ran it.
+
+```sql
+SELECT s.time, s.state, s.value,
+       u.name        AS user_name,
+       ev.event_type AS caused_by,      -- call_service, automation_triggered, …
+       ev.event_data
+FROM states_raw s
+JOIN entities e ON e.id = s.metadata_id
+LEFT JOIN users u ON u.user_id = s.context_user_id
+LEFT JOIN events ev
+       ON ev.context_id = s.context_id
+      AND ev.event_type IN ('call_service', 'automation_triggered', 'script_started')
+      -- The cause comes first: this keeps the lookup to the chunks around it.
+      AND ev.time BETWEEN s.time - interval '1 hour' AND s.time
+WHERE e.entity_id = 'light.kitchen'
+ORDER BY s.time DESC
+LIMIT 20;
+```
+
+How to read the three columns:
+
+| `context_user_id` | `context_parent_id` | Usually |
+|---|---|---|
+| set | — | A user, from the UI or the API |
+| — | set | An automation or a script; `context_parent_id` is the context that triggered it — follow it to the state change or event behind it |
+| — | — | The device or the integration itself |
 
 ---
 

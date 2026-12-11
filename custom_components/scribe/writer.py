@@ -52,6 +52,7 @@ from .const import (
     DEFAULT_FLUSH_INTERVAL,
     DEFAULT_MAX_QUEUE_SIZE,
     DEFAULT_RECORD_EVENTS,
+    DEFAULT_RECORD_STATE_CONTEXT,
     DEFAULT_RECORD_STATES,
     DEFAULT_RETENTION_EVENTS,
     DEFAULT_RETENTION_STATES,
@@ -216,6 +217,11 @@ LEGACY_MIGRATION_VERSION = "3.8"
 # Per-table: states and events carry their own retention setting, so each one
 # reports (and retires) its own failure.
 ISSUE_RETENTION_FAILED = "retention_failed_{table}"
+
+# What COPY writes into states_raw, in order: every state's columns, then —
+# with `record_state_context` — its context, named and typed as in `events`.
+_STATE_COLUMNS = ("time", "metadata_id", "state", "value", "attributes")
+STATE_CONTEXT_COLUMNS = ("context_id", "context_user_id", "context_parent_id")
 
 # How long a statement run while the schema is built may wait for a lock.
 # Every one of them is checked at each start, and most take an exclusive lock
@@ -525,6 +531,7 @@ class WriterConfig:
     retention_events: str = DEFAULT_RETENTION_EVENTS
     record_states: bool = DEFAULT_RECORD_STATES
     record_events: bool = DEFAULT_RECORD_EVENTS
+    record_state_context: bool = DEFAULT_RECORD_STATE_CONTEXT
     batch_size: int = DEFAULT_BATCH_SIZE
     flush_interval: int = DEFAULT_FLUSH_INTERVAL
     max_queue_size: int = DEFAULT_MAX_QUEUE_SIZE
@@ -581,6 +588,7 @@ class ScribeWriter:
         self.retention_events = (config.retention_events or "").strip()
         self.record_states = config.record_states
         self.record_events = config.record_events
+        self.record_state_context = config.record_state_context
         self.batch_size = config.batch_size
         self.flush_interval = config.flush_interval
         self.max_queue_size = config.max_queue_size
@@ -636,6 +644,10 @@ class ScribeWriter:
         # not have it and no release ever added it, so the startup snapshot is
         # skipped there rather than duplicating the history at every restart.
         self._states_deduplicated = False
+        # Whether states are written with their context: the option is on and
+        # states_raw has the columns. Settled at each start by
+        # `_init_state_context_columns`.
+        self._state_context_columns = False
         # Set when the database predates Scribe 3.0: nothing is recorded until
         # it is converted, so there is no point queuing anything either.
         self._legacy_blocked = False
@@ -1578,6 +1590,12 @@ class ScribeWriter:
                     "states_raw_meta_time_idx is dropped at a later start."
                 )
 
+        # Before the view. Its inner `SELECT * FROM states_raw` is expanded
+        # when the view is created, so new columns make it differ from its
+        # definition once (its own columns stay the same): the start that adds
+        # them is the one that replaces it, rather than the next one.
+        self._state_context_columns = await self._init_state_context_columns(conn)
+
         # 2. The view is created separately: `_init_states_view` refuses to
         # replace a *table* that happens to carry the configured name.
         await self._init_states_view(conn)
@@ -1585,6 +1603,74 @@ class ScribeWriter:
         # 3. And the per-entity function next to it, for the queries the view
         # cannot answer quickly.
         await self._init_states_function(conn)
+
+    async def _init_state_context_columns(self, conn) -> bool:
+        """Give states_raw the context columns, when `record_state_context` is on.
+
+        Returns whether states are written with their context from now on.
+
+        Named and typed exactly as in `events`, so `states_raw.context_id`
+        joins `events.context_id` — the service call, the automation, the
+        user behind a state change.
+
+        Turning the option off stops writing them and drops nothing: they are
+        recorded history, like a table whose recording is turned off — not
+        derived data like the summaries, which Scribe drops and rebuilds.
+
+        Looked up first: ALTER TABLE takes an exclusive lock on states_raw and
+        its chunks before `IF NOT EXISTS` is checked, so only a start that has
+        something to add runs it (#122). A nullable column without a default
+        is a catalog change — no rewrite, compressed chunks included — so the
+        lock is held for an instant once it is granted. Waiting for it is
+        bounded like any statement of the schema build: a start that gives up
+        records states without their context, and the next one adds them.
+        """
+        if not self.record_state_context:
+            return False
+
+        present = await conn.fetchval(
+            "SELECT count(*) FROM pg_attribute "
+            "WHERE attrelid = to_regclass($1) AND attname = ANY($2::text[]) "
+            "AND NOT attisdropped",
+            self._qualified("states_raw"),
+            list(STATE_CONTEXT_COLUMNS),
+        )
+        if present < len(STATE_CONTEXT_COLUMNS):
+            _LOGGER.info(
+                "[writer._init_state_context_columns] Adding the context "
+                "columns to states_raw"
+            )
+            try:
+                # A savepoint: this runs inside `_create_tables`' transaction,
+                # and a refused ALTER must not take the rest down with it.
+                async with conn.transaction():
+                    await conn.execute(
+                        "ALTER TABLE states_raw "
+                        + ", ".join(
+                            f"ADD COLUMN IF NOT EXISTS {column} TEXT"
+                            for column in STATE_CONTEXT_COLUMNS
+                        )
+                    )
+            except Exception as e:
+                if _is_lock_timeout(e):
+                    _LOGGER.warning(
+                        "[writer._init_state_context_columns] states_raw is in "
+                        "use by another session: states are recorded without "
+                        "their context until a start can add the columns."
+                    )
+                else:
+                    # States are what Scribe is for; their context is an extra.
+                    # Recording carries on without it.
+                    _LOGGER.error(
+                        "[writer._init_state_context_columns] Could not add the "
+                        "context columns to states_raw: %s (%s). States are "
+                        "recorded without their context.",
+                        e,
+                        type(e).__name__,
+                    )
+                return False
+
+        return True
 
     async def _init_states_view(self, conn):
         """Create the backward-compatible states view, if the name isn't taken by a table."""
@@ -2876,7 +2962,7 @@ class ScribeWriter:
 
         for item in (self._sanitize_obj(i) for i in batch_items):
             if item["type"] == "state":
-                fields = ("entity_id", "state")
+                fields = ("entity_id", "state", *STATE_CONTEXT_COLUMNS)
                 target = states_res
             elif item["type"] == "event":
                 fields = (
@@ -2913,6 +2999,11 @@ class ScribeWriter:
         if eids:
             await self._ensure_metadata_ids(list(eids))
 
+        # Decided once for the whole batch, and read back by `_copy_batch` from
+        # the rows themselves: a reconnection can settle the columns again
+        # between the two.
+        with_context = self._state_context_columns
+
         # states_raw is keyed by (metadata_id, time). Home Assistant can emit
         # two states for one entity at the same instant — a restored state
         # alongside a live one, or a force_update — and COPY has no ON CONFLICT,
@@ -2933,13 +3024,16 @@ class ScribeWriter:
                 )
                 continue
             when = state["time"]
-            rows[(metadata_id, when)] = (
+            row = (
                 when,
                 metadata_id,
                 state.get("state"),
                 state.get("value"),
                 state.get("attributes"),
             )
+            if with_context:
+                row += tuple(state.get(column) for column in STATE_CONTEXT_COLUMNS)
+            rows[(metadata_id, when)] = row
 
         dropped = len(states_data) - skipped - len(rows)
         if dropped:
@@ -2960,10 +3054,16 @@ class ScribeWriter:
         async with self._pool.acquire() as conn:
             async with conn.transaction():
                 if state_rows:
+                    # The context columns are named only when the rows carry
+                    # them. Otherwise they are left out, and a database that
+                    # has them from an earlier start fills them with NULL.
+                    columns = (_STATE_COLUMNS + STATE_CONTEXT_COLUMNS)[
+                        : len(state_rows[0])
+                    ]
                     await self._copy_records(
                         conn=conn,
                         table_name="states_raw",
-                        columns=["time", "metadata_id", "state", "value", "attributes"],
+                        columns=list(columns),
                         records=state_rows,
                         conflict_target="metadata_id, time",
                     )

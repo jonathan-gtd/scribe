@@ -56,6 +56,7 @@ from .const import (
     CONF_EXCLUDE_EVENTS,
     CONF_RECORD_STATES,
     CONF_RECORD_EVENTS,
+    CONF_RECORD_STATE_CONTEXT,
     CONF_BATCH_SIZE,
     CONF_FLUSH_INTERVAL,
     CONF_MAX_QUEUE_SIZE,
@@ -74,6 +75,7 @@ from .const import (
     DEFAULT_DB_SSL,
     DEFAULT_RECORD_STATES,
     DEFAULT_RECORD_EVENTS,
+    DEFAULT_RECORD_STATE_CONTEXT,
     DEFAULT_BATCH_SIZE,
     DEFAULT_FLUSH_INTERVAL,
     DEFAULT_MAX_QUEUE_SIZE,
@@ -121,6 +123,7 @@ CONFIG_SCHEMA = vol.Schema(
                 vol.Optional(CONF_RETENTION_EVENTS): cv.string,
                 vol.Optional(CONF_RECORD_STATES): cv.boolean,
                 vol.Optional(CONF_RECORD_EVENTS): cv.boolean,
+                vol.Optional(CONF_RECORD_STATE_CONTEXT): cv.boolean,
                 vol.Optional(CONF_BATCH_SIZE): cv.positive_int,
                 vol.Optional(CONF_FLUSH_INTERVAL): cv.positive_int,
                 vol.Optional(CONF_MAX_QUEUE_SIZE): cv.positive_int,
@@ -439,12 +442,13 @@ async def _refresh_coordinators(*coordinators):
             )
 
 
-def _state_row(state, exclude_attributes) -> dict:
+def _state_row(state, exclude_attributes, record_context=False) -> dict:
     """One Home Assistant state, as a queued row.
 
     Shared by the listener and the startup snapshot so a state recorded at
     startup is byte for byte the one the listener would have recorded — same
-    `last_updated`, which is what lets the database drop the duplicate.
+    `last_updated`, which is what lets the database drop the duplicate, and
+    same context: a state keeps the context of the change that set it.
     """
     try:
         state_val = float(state.state)
@@ -454,7 +458,7 @@ def _state_row(state, exclude_attributes) -> dict:
         state_val = None
         state_str = state.state
 
-    return {
+    row = {
         "type": "state",
         "time": state.last_updated,
         "entity_id": state.entity_id,
@@ -464,9 +468,19 @@ def _state_row(state, exclude_attributes) -> dict:
             k: v for k, v in state.attributes.items() if k not in exclude_attributes
         },
     }
+    if record_context:
+        # What caused the change, as `events` records it for every event: a
+        # service call (with the user behind it), an automation (whose context
+        # points at what triggered it), or the device itself (an id alone).
+        row["context_id"] = state.context.id
+        row["context_user_id"] = state.context.user_id
+        row["context_parent_id"] = state.context.parent_id
+    return row
 
 
-def _record_current_states(hass, writer, entity_filter, exclude_attributes) -> int:
+def _record_current_states(
+    hass, writer, entity_filter, exclude_attributes, record_context=False
+) -> int:
     """Queue the state of everything Home Assistant has already set.
 
     The listener only ever sees what changes *after* it is registered, and
@@ -496,7 +510,7 @@ def _record_current_states(hass, writer, entity_filter, exclude_attributes) -> i
         if not entity_filter(state.entity_id):
             continue
         try:
-            writer.enqueue(_state_row(state, exclude_attributes))
+            writer.enqueue(_state_row(state, exclude_attributes, record_context))
             recorded += 1
         except Exception as e:
             _LOGGER.error(
@@ -513,7 +527,9 @@ def _record_current_states(hass, writer, entity_filter, exclude_attributes) -> i
     return recorded
 
 
-def _make_state_listener(writer, entity_filter, exclude_attributes):
+def _make_state_listener(
+    writer, entity_filter, exclude_attributes, record_context=False
+):
     """Build the state-change callback.
 
     Must stay a *synchronous* callback: Home Assistant dispatches state changes
@@ -533,7 +549,7 @@ def _make_state_listener(writer, entity_filter, exclude_attributes):
             return
 
         try:
-            writer.enqueue(_state_row(new_state, exclude_attributes))
+            writer.enqueue(_state_row(new_state, exclude_attributes, record_context))
         except Exception as e:
             _LOGGER.error(
                 "[__init__.handle_event] Error enqueuing state for %s (state=%r): %s (%s)",
@@ -897,6 +913,10 @@ class _Settings:
         return self.writer.record_events
 
     @property
+    def record_state_context(self) -> bool:
+        return self.writer.record_state_context
+
+    @property
     def enable_stats_io(self) -> bool:
         return self.writer.enable_stats_io
 
@@ -1080,6 +1100,9 @@ def _resolve_settings(hass: HomeAssistant, entry: ConfigEntry) -> "_Settings | N
             ),
             record_states=get_config(CONF_RECORD_STATES, DEFAULT_RECORD_STATES),
             record_events=get_config(CONF_RECORD_EVENTS, DEFAULT_RECORD_EVENTS),
+            record_state_context=get_config(
+                CONF_RECORD_STATE_CONTEXT, DEFAULT_RECORD_STATE_CONTEXT
+            ),
             batch_size=int(get_config(CONF_BATCH_SIZE, DEFAULT_BATCH_SIZE)),
             flush_interval=int(get_config(CONF_FLUSH_INTERVAL, DEFAULT_FLUSH_INTERVAL)),
             max_queue_size=int(get_config(CONF_MAX_QUEUE_SIZE, DEFAULT_MAX_QUEUE_SIZE)),
@@ -1212,7 +1235,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 hass.bus.async_listen(
                     EVENT_STATE_CHANGED,
                     _make_state_listener(
-                        writer, cfg.entity_filter, cfg.exclude_attributes
+                        writer,
+                        cfg.entity_filter,
+                        cfg.exclude_attributes,
+                        cfg.record_state_context,
                     ),
                 )
             )
@@ -1220,7 +1246,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             # Ordering the listener first narrows that window; it cannot close
             # it, since Scribe is set up well into a start.
             _record_current_states(
-                hass, writer, cfg.entity_filter, cfg.exclude_attributes
+                hass,
+                writer,
+                cfg.entity_filter,
+                cfg.exclude_attributes,
+                cfg.record_state_context,
             )
 
         if cfg.record_events:

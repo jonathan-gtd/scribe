@@ -135,6 +135,7 @@ scribe:
   # Wat het opneemt
   record_states: true           # toestandswijzigingen
   record_events: false          # Home Assistant-gebeurtenissen (automatiseringen, scripts…)
+  record_state_context: false   # wat elke toestandswijziging veroorzaakte
   include_domains: []           # leeg = alle domeinen
   include_entities: []          # leeg = alle entiteiten
   include_entity_globs: []      # bijv. sensor.weer_*
@@ -199,6 +200,7 @@ scribe:
 | `retention_events` | **Verwijdert** gebeurtenishistorie ouder dan dit interval. Leeg (standaard) bewaart alles. Zie *Aanbewaring* hieronder. |
 | `record_states` | Of toestandswijzigingen worden opgenomen. |
 | `record_events` | Of gebeurtenissen worden opgenomen. |
+| `record_state_context` | Ook opnemen wat elke toestandswijziging veroorzaakte — een gebruiker, een automatisering, het apparaat zelf — in de kolommen `context_id`, `context_user_id` en `context_parent_id` van `states_raw`, die aansluiten op dezelfde kolommen van `events`. Standaard uit: drie kolommen extra op de grootste tabel. Uitschakelen stopt het schrijven en bewaart wat is opgenomen. Zie [Gegevensstructuur](docs/data-structure.md#where-a-state-change-came-from). |
 | `batch_size` | Aantal items dat wordt gebufferd voordat naar de database wordt geschreven. |
 | `flush_interval` | Seconden voordat een onvolledige batch toch wordt geschreven (standaard `30`). Elke schrijfactie is één transactie: een kort interval schrijft telkens een handvol rijen in plaats van ze te bundelen, en een lang interval riskeert alleen het laatste interval aan historie, en alleen als Home Assistant wordt afgeschoten. |
 | `max_queue_size` | Maximaal aantal items in geheugen voordat nieuwe worden weggegooid. |

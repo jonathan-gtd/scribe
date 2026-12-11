@@ -29,6 +29,7 @@
         "data": {
           "record_states": "Zustandsänderungen aufzeichnen",
           "record_events": "Ereignisse aufzeichnen",
+          "record_state_context": "Kontext von Zustandsänderungen aufzeichnen",
           "include_domains": "Domänen einschließen",
           "exclude_domains": "Domänen ausschließen",
           "include_entities": "Entitäten einschließen",
@@ -44,6 +45,7 @@
         "data_description": {
           "record_states": "Jede Zustandsänderung in TimescaleDB schreiben",
           "record_events": "Write Home Assistant events to TimescaleDB",
+          "record_state_context": "Speichert, was jede Zustandsänderung ausgelöst hat (ein Benutzer, eine Automation, das Gerät selbst), in drei Spalten von states_raw, die sich mit der Tabelle events verknüpfen lassen. Standardmäßig aus: belegt zusätzlichen Speicher.",
           "include_domains": "Only record entities from these domains.",
           "exclude_domains": "Entitäten aus diesen Domains niemals aufzeichnen",
           "include_entities": "Only record these specific entities.",

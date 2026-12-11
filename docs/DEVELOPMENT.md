@@ -156,7 +156,7 @@ The tables:
 
 | Table | Key | Content |
 |---|---|---|
-| `states_raw` | `(metadata_id, time)` | `time`, `metadata_id` → `entities.id`, `state`, `value`, `attributes` (jsonb). Hypertable. |
+| `states_raw` | `(metadata_id, time)` | `time`, `metadata_id` → `entities.id`, `state`, `value`, `attributes` (jsonb). Hypertable. With `record_state_context`, also `context_id`, `context_user_id`, `context_parent_id`, as in `events`: added once, never dropped (recorded data, unlike the summaries). |
 | `states` (view) | — | `states_raw` joined to `entities`: `time`, `entity_id`, `state`, `value`, `attributes`. What users query. |
 | `states_for(text)` (function) | — | The same five columns for one entity. Inlined into the calling query, so `ORDER BY time DESC LIMIT n` reaches `states_raw` instead of sorting every entity's history above the join (#97). |
 | `states_hourly_raw`, `states_daily_raw` | — | Continuous aggregates of `states_raw` (average, minimum, maximum, count per `metadata_id` and bucket). Only with `enable_rollups`. |
