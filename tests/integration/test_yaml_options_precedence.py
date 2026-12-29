@@ -56,7 +56,7 @@ async def yaml_entry(hass, clean_db):
     Mirrors #52: configuration.yaml carries only db_url, while the statistics
     toggles were switched on in the options flow.
     """
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from tests.ha_testing import MockConfigEntry
 
     from custom_components.scribe import async_setup
 
@@ -131,7 +131,7 @@ async def test_ui_filters_apply_to_a_yaml_user(hass, yaml_entry, hass_storage):
 @pytest.mark.asyncio
 async def test_yaml_still_wins_when_the_user_actually_sets_it(hass, clean_db):
     """YAML keeps priority for keys the user really wrote — that is the point."""
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from tests.ha_testing import MockConfigEntry
 
     from custom_components.scribe import async_setup
 

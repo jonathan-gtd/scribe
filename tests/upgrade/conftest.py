@@ -122,7 +122,8 @@ def older_database(release, socket_enabled, tmp_path):
             [
                 sys.executable, "-m", "pytest", str(seed),
                 "-c", str(worktree / "pytest.ini"), "--rootdir", str(worktree),
-                "-q", "-p", "no:cacheprovider",
+                # The old release's pytest.ini does not turn respx off.
+                "-q", "-p", "no:cacheprovider", "-p", "no:respx",
             ],
             cwd=worktree,
             env={**os.environ, "SCRIBE_UPGRADE_DSN": _dsn(database)},

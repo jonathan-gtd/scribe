@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import pytest
 from homeassistant.helpers import device_registry as dr
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from tests.ha_testing import MockConfigEntry
 
 from custom_components.scribe import _collect_devices, _device_row
 

@@ -10,3 +10,6 @@ migration/.env
 .coverage.*
 htmlcov/
 coverage.xml
+
+# Written by Home Assistant's test plugin, which uses it as the config folder
+tests/testing_config/

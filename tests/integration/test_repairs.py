@@ -385,7 +385,7 @@ async def test_turning_one_table_off_leaves_the_other_tables_issues(hass, scribe
 @pytest.mark.asyncio
 async def test_removing_scribe_retires_every_issue(hass, clean_db):
     """The writer that would clear them is gone with the integration."""
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from tests.ha_testing import MockConfigEntry
 
     from custom_components.scribe.const import CONF_DB_URL, CONF_RETENTION_EVENTS
 

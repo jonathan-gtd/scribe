@@ -1,26 +1,89 @@
 name: Upstream watch
 
-# Early warning against the Home Assistant release Scribe is not pinned to yet.
+# Tests Scribe against every Home Assistant release, betas included, within
+# hours of its publication.
 #
-# tests.yaml pins pytest-homeassistant-custom-component so a release is never
+# tests.yaml pins the Home Assistant it runs on, so a release of Scribe is never
 # blocked by an upstream change nobody chose. That determinism costs the ability
 # to notice a breaking Home Assistant version before users do — which is what
 # this workflow buys back.
 #
-# It runs on a schedule only, so it can never gate a pull request or a tag. Its
-# failure IS the notification: GitHub emails the repository owner when a
-# scheduled workflow fails. Home Assistant publishes betas roughly two weeks
-# before the stable release, so a Monday run lands inside that window.
+# It never runs on a pull request or a tag, so it can never gate one. Its
+# failure IS the notification: GitHub emails whoever last changed the schedule
+# below when a scheduled run fails. Nothing here may therefore hide a failure:
+# see `defaults`.
 
 on:
   schedule:
+    # Every three hours. A run with no new version to test takes seconds.
+    - cron: '23 */3 * * *'
+    # Mondays, for the check that has nothing to do with Home Assistant.
     - cron: '0 7 * * 1'
   workflow_dispatch:
+    inputs:
+      version:
+        description: Home Assistant version to test (empty for the newest ones)
+        default: ''
+
+permissions:
+  contents: read
+  # Reads which versions were already tested.
+  actions: read
+
+defaults:
+  run:
+    # Named, bash runs with `pipefail`; left to the default shell, a pipe takes
+    # the status of its last command. `pytest | tee` then always succeeded, and
+    # this workflow stayed green on 521 errors out of 522 tests.
+    shell: bash
 
 jobs:
-  next-home-assistant:
-    name: Next Home Assistant
+  versions:
+    name: Look for new versions
+    if: github.event.schedule != '0 7 * * 1'
     runs-on: ubuntu-latest
+    outputs:
+      versions: ${{ steps.list.outputs.versions }}
+      code: ${{ steps.list.outputs.code }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Keep the versions not tested yet
+        id: list
+        # A tested version leaves a marker in the cache, passed or failed: one
+        # failure is one email, not eight a day. The marker carries a hash of
+        # the code, so a fix merged into master is tested again at once, and
+        # GitHub drops it after a week, which tests the version again.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REQUESTED: ${{ inputs.version }}
+          CODE: ${{ hashFiles('custom_components/scribe/**', 'tests/**', 'pytest.ini', 'requirements_test.txt') }}
+        run: |
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          if [ -n "$REQUESTED" ]; then
+            echo "versions=$(jq -cn --arg v "$REQUESTED" '[$v]')" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          FOUND=$(python3 scripts/home_assistant_versions.py)
+          echo "Published: $FOUND" | tee -a "$GITHUB_STEP_SUMMARY"
+          TESTED=$(gh cache list --key home-assistant- --limit 100 --json key --jq '[.[].key]')
+          TODO=$(jq -cn --argjson found "$FOUND" --argjson tested "$TESTED" --arg code "$CODE" \
+            '$found | map(select(("home-assistant-" + . + "-" + $code) as $key | $tested | index($key) | not))')
+          echo "To test: $TODO" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "versions=$TODO" >> "$GITHUB_OUTPUT"
+
+  home-assistant:
+    # The name is what the email shows.
+    name: Home Assistant ${{ matrix.version }}
+    needs: versions
+    if: needs.versions.outputs.versions != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJSON(needs.versions.outputs.versions) }}
 
     services:
       timescaledb:
@@ -57,56 +120,68 @@ jobs:
           python-version: "3.14"
           allow-prereleases: true
 
-      - name: Install against the newest Home Assistant
+      - name: Install this Home Assistant
+        env:
+          VERSION: ${{ matrix.version }}
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements_test.txt
-          # --pre reaches the pre-releases, which track Home Assistant's betas.
-          pip install --upgrade --pre pytest-homeassistant-custom-component
-
-      - name: Report the versions under test
-        run: |
-          HA=$(python -c "import homeassistant.const as c; print(c.__version__)")
-          PLUGIN=$(pip show pytest-homeassistant-custom-component | awk '/^Version/{print $2}')
-          echo "HA_VERSION=$HA" >> "$GITHUB_ENV"
-          {
-            echo "## Tested against"
-            echo
-            echo "| | Version |"
-            echo "| --- | --- |"
-            echo "| Home Assistant | \`$HA\` |"
-            echo "| pytest-homeassistant-custom-component | \`$PLUGIN\` |"
-          } >> "$GITHUB_STEP_SUMMARY"
+          grep -v '^pytest-homeassistant' requirements_test.txt > /tmp/requirements.txt
+          pip install -r /tmp/requirements.txt "pytest-homeassistant==$VERSION"
+          python -c "import homeassistant.const as c; print('Home Assistant', c.__version__)" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Run the suite
+        # tests/upgrade needs the release tags, and asks another question.
         env:
           SCRIBE_TEST_DSN: postgresql://postgres:scribe@127.0.0.1:55432/scribe
         run: |
-          pytest tests -q -W "default::DeprecationWarning" \
+          pytest tests --ignore=tests/upgrade -q -p no:cacheprovider \
+            -W "default::DeprecationWarning" \
+            -o log_cli=true -o log_cli_level=WARNING \
             | tee /tmp/upstream.txt
 
+      - name: Verify integration tests actually ran
+        # They skip silently when no database answers.
+        run: |
+          if tail -n 1 /tmp/upstream.txt | grep -q "skipped"; then
+            echo "::error::Integration tests skipped — the TimescaleDB service is unreachable."
+            exit 1
+          fi
+
       - name: Surface deprecation warnings
-        # Home Assistant warns months before it removes an API. Buried in pytest
-        # output nobody reads them; here they are the point of the run.
+        # Home Assistant warns months before it removes an API, mostly through
+        # its logger. Buried in pytest's output nobody reads them.
         if: always()
         run: |
           {
             echo
-            echo "## Deprecation warnings"
+            echo "## Deprecations reported about Scribe"
             echo
-            if grep -iE "deprecat" /tmp/upstream.txt > /tmp/deprecations.txt; then
+            if grep -ihE "detected that custom integration|custom_components/scribe.*deprecat" /tmp/upstream.txt > /tmp/deprecations.txt; then
               echo '```'
               sort -u /tmp/deprecations.txt | head -40
               echo '```'
             else
-              echo "None on Home Assistant \`${HA_VERSION}\`."
+              echo "None."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Leave the marker
+        if: always() && !cancelled()
+        run: date -u > tested.txt
+
+      - name: Remember this version was tested
+        if: always() && !cancelled()
+        uses: actions/cache/save@v6
+        with:
+          path: tested.txt
+          key: home-assistant-${{ matrix.version }}-${{ needs.versions.outputs.code }}
 
   postgresql-19:
     # Fails, so that GitHub sends the email, once TimescaleDB is published for
     # PostgreSQL 19. Remove this job when the version is announced.
     name: TimescaleDB for PostgreSQL 19
+    if: github.event.schedule == '0 7 * * 1'
     runs-on: ubuntu-latest
     steps:
       - name: Look for the image

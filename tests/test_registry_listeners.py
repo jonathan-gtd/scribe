@@ -13,8 +13,9 @@ import pytest
 from homeassistant.core import Event
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from tests.ha_testing import MockConfigEntry
 
 from custom_components.scribe import (
     _entity_row,
@@ -166,6 +167,8 @@ async def test_an_update_to_a_stored_column_reaches_the_database(
     hass, writer, column, update
 ):
     """Every column of `entities` that can change must still be synced."""
+    # An area must exist to be assigned, since Home Assistant 2026.11.
+    assert ar.async_get(hass).async_create("Living room").id == "living_room"
     registry = er.async_get(hass)
     entry = registry.async_get_or_create("media_player", "demo", "tv")
     before = _entity_row(entry)[column]

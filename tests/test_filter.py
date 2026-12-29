@@ -5,9 +5,13 @@ import pytest
 
 from homeassistant.const import EVENT_STATE_CHANGED
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    label_registry as lr,
+)
 from homeassistant.setup import async_setup_component
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from tests.ha_testing import MockConfigEntry
 
 from custom_components.scribe.const import (
     DOMAIN,
@@ -242,6 +246,14 @@ async def _setup_with(hass, mock_writer, **options):
         await hass.async_block_till_done()
 
 
+def _create_labels(hass, *names):
+    """Labels must exist to be assigned, since Home Assistant 2026.11."""
+    registry = lr.async_get(hass)
+    for name in names:
+        if registry.async_get_label(name) is None:
+            assert registry.async_create(name).label_id == name
+
+
 def _register(hass, entity_id, labels=(), device_labels=None):
     """Put ``entity_id`` in the entity registry with ``labels``.
 
@@ -250,6 +262,7 @@ def _register(hass, entity_id, labels=(), device_labels=None):
     domain, object_id = entity_id.split(".")
     ent_reg = er.async_get(hass)
     device_id = None
+    _create_labels(hass, *labels, *(device_labels or ()))
     if device_labels is not None:
         source = MockConfigEntry(domain="test")
         source.add_to_hass(hass)
@@ -358,5 +371,6 @@ async def test_label_change_applies_without_reload(hass: HomeAssistant, mock_wri
     await _setup_with(hass, mock_writer, **{CONF_INCLUDE_LABELS: ["long_term"]})
 
     assert not await _recorded(hass, mock_writer, "sensor.later")
+    _create_labels(hass, "long_term")
     er.async_get(hass).async_update_entity("sensor.later", labels={"long_term"})
     assert await _recorded(hass, mock_writer, "sensor.later")
