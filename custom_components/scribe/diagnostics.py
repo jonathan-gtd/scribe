@@ -34,6 +34,8 @@ def _writer_state(writer) -> dict[str, Any]:
         "schema_configured": writer.db_schema or "(connection default)",
         "schema_in_use": writer.active_schema,
         "has_timescaledb": writer._has_timescaledb,
+        "postgresql_version": writer._postgresql_version,
+        "timescaledb_version": writer._timescaledb_version,
         "pool": "open" if writer._pool is not None else "none",
         "reconnect_delay_seconds": writer._connect_delay,
         "last_error": _redact_dsn(writer._last_error),

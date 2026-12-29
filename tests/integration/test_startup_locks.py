@@ -84,6 +84,7 @@ async def test_a_reader_of_states_raw_does_not_hold_up_startup(hass, clean_db):
         await _release(reader)
 
 
+@pytest.mark.timescaledb
 @pytest.mark.asyncio
 async def test_a_reader_of_the_views_does_not_hold_up_startup(hass, clean_db):
     """Views that already read what Scribe would write are not replaced."""
@@ -156,6 +157,7 @@ async def test_a_changed_view_in_use_is_kept_then_replaced(hass, clean_db):
         await conn.close()
 
 
+@pytest.mark.timescaledb
 @pytest.mark.asyncio
 async def test_an_alter_that_must_run_waits_no_longer_than_the_bound(hass, clean_db):
     """Compression off and a reader in the way: give up, then catch up later."""
@@ -197,5 +199,31 @@ async def test_the_bound_stays_with_the_schema_build(hass, clean_db):
         await w.start()
         async with w._pool.acquire() as conn:
             assert await conn.fetchval("SHOW lock_timeout") == "0"
+    finally:
+        await w.stop()
+
+
+@pytest.mark.timescaledb
+@pytest.mark.asyncio
+@pytest.mark.parametrize("columnstore_view", [True, False])
+async def test_compression_settings_are_read_from_either_view(
+    hass, clean_db, monkeypatch, columnstore_view
+):
+    """TimescaleDB renamed the view and will remove the old one.
+
+    Reading neither would run the compression ALTER, and its exclusive lock, at
+    every start again. Without the new view (before 2.18) the old one is read.
+    """
+    if not columnstore_view:
+        monkeypatch.setattr(
+            "custom_components.scribe.writer._COLUMNSTORE_SETTINGS_SQL",
+            "SELECT $1::text, $2::text, $3::text FROM no_such_view",
+        )
+    w = make_writer(hass)
+    try:
+        await w.start()
+        assert await w._compression_configured("states_raw", "metadata_id")
+        assert not await w._compression_configured("states_raw", "state")
+        assert await w._compression_configured("events", "event_type")
     finally:
         await w.stop()

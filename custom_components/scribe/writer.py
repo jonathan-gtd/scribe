@@ -479,6 +479,43 @@ _RENAME_ENTITY_SQL = "UPDATE entities SET entity_id = $1 WHERE entity_id = $2"
 # chunks (#113).
 _DECOMPRESSION_LIMIT_GUC = "timescaledb.max_tuples_decompressed_per_dml_transaction"
 
+# Whether a hypertable compresses the way Scribe sets it: segmented by $3 alone,
+# ordered by `time` descending alone. $1 is the table, $2 its schema. The view
+# spells the order as SQL, and quotes `time` because it is a keyword.
+_COLUMNSTORE_SETTINGS_SQL = """
+    SELECT coalesce(
+        bool_or(
+            h.compression_enabled
+            AND s.segmentby = $3::text
+            AND s.orderby IN ('"time" DESC', 'time DESC')
+        ),
+        false)
+    FROM timescaledb_information.hypertables h
+    JOIN timescaledb_information.hypertable_columnstore_settings s
+      ON s.hypertable = format('%I.%I', h.hypertable_schema, h.hypertable_name)::regclass
+    WHERE h.hypertable_name = $1 AND h.hypertable_schema = $2
+"""
+
+# The same question before TimescaleDB 2.18.
+_COMPRESSION_SETTINGS_SQL = """
+    SELECT coalesce(
+        bool_or(h.compression_enabled)
+        AND array_agg(s.attname::text ORDER BY s.segmentby_column_index)
+            FILTER (WHERE s.segmentby_column_index IS NOT NULL)
+            = ARRAY[$3::text]
+        AND array_agg(s.attname::text ORDER BY s.orderby_column_index)
+            FILTER (WHERE s.orderby_column_index IS NOT NULL)
+            = ARRAY['time']
+        AND bool_and(NOT s.orderby_asc)
+            FILTER (WHERE s.orderby_column_index IS NOT NULL),
+        false)
+    FROM timescaledb_information.hypertables h
+    JOIN timescaledb_information.compression_settings s
+      ON s.hypertable_schema = h.hypertable_schema
+     AND s.hypertable_name = h.hypertable_name
+    WHERE h.hypertable_name = $1 AND h.hypertable_schema = $2
+"""
+
 # The rename issues that mean "this entity's history is split and the merge is
 # still owed". Kept across restarts so the merge is retried at startup.
 _PENDING_MERGE_ISSUES = frozenset({"rename_failed", "history_split"})
@@ -639,6 +676,10 @@ class ScribeWriter:
         self._background_tasks: set[asyncio.Task] = set()
         # Resolved once per start, before the hypertable steps run.
         self._has_timescaledb = False
+        # What the server runs, for diagnostics and system health. None until
+        # a connection has read them.
+        self._postgresql_version: str | None = None
+        self._timescaledb_version: str | None = None
         # Whether states_raw carries its (metadata_id, time) primary key, which
         # is what drops a row already recorded. Databases created before 3.6 do
         # not have it and no release ever added it, so the startup snapshot is
@@ -2365,6 +2406,7 @@ class ScribeWriter:
         try:
             async with self._pool.acquire() as conn:
                 installed = await ensure_timescaledb(conn)
+                await self._read_versions(conn)
         except Exception as e:
             _LOGGER.debug(
                 "[writer._check_timescaledb_available] Extension check failed: %s (%s)",
@@ -2388,6 +2430,50 @@ class ScribeWriter:
             severity=ir.IssueSeverity.WARNING,
         )
         return False
+
+    async def _read_versions(self, conn):
+        """Read what the server runs, and say when TimescaleDB is half updated.
+
+        Updating TimescaleDB takes two steps: a new library on the server (a
+        new image), then `ALTER EXTENSION timescaledb UPDATE` in each database.
+        Without the second the database stays on the old version, and an old
+        version on a newer PostgreSQL can break in ways nothing points at: up
+        to 2.32.0, every background job is marked failed on 17.12 and 18.7.
+        Scribe does not run the update: it must be the first statement of a
+        session, needs the extension's owner, and is the administrator's call.
+        """
+        try:
+            row = await conn.fetchrow(
+                "SELECT current_setting('server_version') AS postgresql, "
+                "(SELECT extversion FROM pg_extension "
+                " WHERE extname = 'timescaledb') AS installed, "
+                "(SELECT default_version FROM pg_available_extensions "
+                " WHERE name = 'timescaledb') AS available"
+            )
+            self._postgresql_version = row["postgresql"]
+            self._timescaledb_version = row["installed"]
+            available = row["available"]
+        except Exception as e:
+            _LOGGER.debug(
+                "[writer._read_versions] Could not read the versions: %s (%s)",
+                e,
+                type(e).__name__,
+            )
+            return
+
+        _LOGGER.debug(
+            "[writer._read_versions] PostgreSQL %s, TimescaleDB %s",
+            self._postgresql_version,
+            self._timescaledb_version or "not installed",
+        )
+        if self._timescaledb_version and available != self._timescaledb_version:
+            _LOGGER.warning(
+                "[writer._read_versions] The server provides TimescaleDB %s but "
+                "Scribe's database still uses %s: connect to it with `psql -X` "
+                "and run `ALTER EXTENSION timescaledb UPDATE;`.",
+                available,
+                self._timescaledb_version,
+            )
 
     async def _init_hypertable(self, table_name, segment_by, retention: str = ""):
         """Initialize hypertable, compression and retention.
@@ -2495,41 +2581,27 @@ class ScribeWriter:
         Anything else — compression off, other columns, a catalog this
         TimescaleDB does not have — reads as False, and the ALTER runs.
         """
-        try:
-            return bool(
-                await self._fetchval(
-                    """
-                    SELECT coalesce(
-                        bool_or(h.compression_enabled)
-                        AND array_agg(s.attname::text ORDER BY s.segmentby_column_index)
-                            FILTER (WHERE s.segmentby_column_index IS NOT NULL)
-                            = ARRAY[$3::text]
-                        AND array_agg(s.attname::text ORDER BY s.orderby_column_index)
-                            FILTER (WHERE s.orderby_column_index IS NOT NULL)
-                            = ARRAY['time']
-                        AND bool_and(NOT s.orderby_asc)
-                            FILTER (WHERE s.orderby_column_index IS NOT NULL),
-                        false)
-                    FROM timescaledb_information.hypertables h
-                    JOIN timescaledb_information.compression_settings s
-                      ON s.hypertable_schema = h.hypertable_schema
-                     AND s.hypertable_name = h.hypertable_name
-                    WHERE h.hypertable_name = $1 AND h.hypertable_schema = $2
-                    """,
-                    table_name,
-                    self.active_schema,
-                    segment_by,
+        # `compression_settings` is deprecated and announced for removal; the
+        # view that replaces it only exists since TimescaleDB 2.18.
+        for settings_sql in (_COLUMNSTORE_SETTINGS_SQL, _COMPRESSION_SETTINGS_SQL):
+            try:
+                return bool(
+                    await self._fetchval(
+                        settings_sql, table_name, self.active_schema, segment_by
+                    )
                 )
-            )
-        except Exception as e:
-            _LOGGER.debug(
-                "[writer._compression_configured] %s: could not read the "
-                "compression settings: %s (%s)",
-                table_name,
-                e,
-                type(e).__name__,
-            )
-            return False
+            except asyncpg.UndefinedTableError:
+                continue
+            except Exception as e:
+                _LOGGER.debug(
+                    "[writer._compression_configured] %s: could not read the "
+                    "compression settings: %s (%s)",
+                    table_name,
+                    e,
+                    type(e).__name__,
+                )
+                return False
+        return False
 
     async def _verify_storage_features(self, table_name: str):
         """Check that chunking and compression are actually in place.
@@ -3658,7 +3730,11 @@ class ScribeWriter:
         ``drop_id`` at a timestamp ``keep_id`` already holds would violate it
         and abort the whole transaction. Both rows describe the same instant
         of what is now one entity: the kept row wins and the duplicate is
-        deleted first.
+        deleted first. The timestamps they share are read into an array before
+        the DELETE, not matched by a subquery inside it: on compressed chunks
+        TimescaleDB can find nothing to delete that way (seen from 2.17 to
+        2.32, depending on the plan). Up to 2.27 the UPDATE then stored both
+        rows in spite of the key; since 2.28 it fails on it.
 
         TimescaleDB's ceiling on the rows one transaction may decompress is
         lifted for this transaction only (``is_local``): the fold is meant to
@@ -3676,12 +3752,14 @@ class ScribeWriter:
             )
         dropped = await conn.execute(
             """
-            DELETE FROM states_raw o
-            WHERE o.metadata_id = $2
-              AND EXISTS (
-                  SELECT 1 FROM states_raw l
-                  WHERE l.metadata_id = $1 AND l.time = o.time
-              )
+            DELETE FROM states_raw
+            WHERE metadata_id = $2
+              AND time = ANY(ARRAY(
+                  SELECT o.time
+                  FROM states_raw o
+                  JOIN states_raw l ON l.time = o.time
+                  WHERE o.metadata_id = $2 AND l.metadata_id = $1
+              ))
             """,
             keep_id,
             drop_id,

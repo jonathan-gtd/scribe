@@ -10,7 +10,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from custom_components.scribe.writer import ensure_timescaledb
+from custom_components.scribe.writer import (
+    ScribeWriter,
+    WriterConfig,
+    ensure_timescaledb,
+)
 
 
 def _conn(installed=False, available=False, create_error=None, check_error=None):
@@ -97,3 +101,51 @@ async def test_an_unreadable_extension_catalogue_answers_no():
 
     assert await ensure_timescaledb(conn) is False
     conn.execute.assert_not_awaited()
+
+
+# ---------------------------------------------------------------------------
+# A server updated without its database: new library, old extension
+# ---------------------------------------------------------------------------
+
+
+async def _read_versions(hass, installed, available):
+    writer = ScribeWriter(hass, WriterConfig(db_url="postgresql://u:p@h/d"))
+    conn = AsyncMock()
+    conn.fetchrow.return_value = {
+        "postgresql": "17.12",
+        "installed": installed,
+        "available": available,
+    }
+    await writer._read_versions(conn)
+    return writer
+
+
+@pytest.mark.asyncio
+async def test_a_half_updated_timescaledb_is_named_with_its_fix(hass, caplog):
+    writer = await _read_versions(hass, "2.23.0", "2.32.3")
+
+    assert writer._postgresql_version == "17.12"
+    assert writer._timescaledb_version == "2.23.0"
+    assert "ALTER EXTENSION timescaledb UPDATE" in caplog.text
+    assert "2.32.3" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("installed", "available"), [("2.32.3", "2.32.3"), (None, "2.32.3"), (None, None)]
+)
+async def test_nothing_to_update_says_nothing(hass, caplog, installed, available):
+    await _read_versions(hass, installed, available)
+
+    assert "ALTER EXTENSION" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_versions_that_cannot_be_read_stay_unknown(hass):
+    writer = ScribeWriter(hass, WriterConfig(db_url="postgresql://u:p@h/d"))
+    conn = AsyncMock()
+    conn.fetchrow.side_effect = RuntimeError("no")
+
+    await writer._read_versions(conn)
+
+    assert writer._postgresql_version is None

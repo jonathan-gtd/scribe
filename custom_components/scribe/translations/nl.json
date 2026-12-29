@@ -14,12 +14,12 @@
     },
     "error": {
       "cannot_connect": "Kan geen verbinding maken met de database. Controleer de URL en zorg ervoor dat PostgreSQL bereikbaar is.",
-      "no_timescaledb": "Verbonden, maar deze database heeft geen TimescaleDB-extensie en Scribe kon hem niet inschakelen. Scribe is een TimescaleDB-integratie: zonder de extensie is er geen chunking, geen compressie en geen aanbewaring, en groeit de database enkele malen sneller. Voer `CREATE EXTENSION timescaledb;` uit op deze database (de gebruiker heeft er CREATE op nodig), of wijs Scribe naar een TimescaleDB-instantie."
+      "no_timescaledb": "Verbonden, maar deze database heeft geen TimescaleDB-extensie en Scribe kon hem niet inschakelen. Scribe is een TimescaleDB-integratie: zonder de extensie is er geen chunking, geen compressie en geen aanbewaring, en groeit de database enkele malen sneller. Voer `CREATE EXTENSION timescaledb;` uit op deze database (de gebruiker heeft er CREATE op nodig), of wijs Scribe naar een TimescaleDB-instantie. TimescaleDB moet ook de PostgreSQL-versie van de server ondersteunen, wat na elke nieuwe hoofdversie enkele maanden duurt."
     },
     "abort": {
       "already_configured": "Scribe is al geconfigureerd. Gebruik **Configureren** om instellingen te wijzigen.",
       "single_instance_allowed": "Slechts één Scribe-instantie is toegestaan.",
-      "no_timescaledb": "Deze database heeft geen TimescaleDB-extensie en Scribe kon hem niet inschakelen, dus de installatie is geweigerd. Voer er `CREATE EXTENSION timescaledb;` op uit en herstart daarna Home Assistant."
+      "no_timescaledb": "Deze database heeft geen TimescaleDB-extensie en Scribe kon hem niet inschakelen, dus de installatie is geweigerd. Voer er `CREATE EXTENSION timescaledb;` op uit en herstart daarna Home Assistant. TimescaleDB moet ook de PostgreSQL-versie van de server ondersteunen, wat na elke nieuwe hoofdversie enkele maanden duurt."
     }
   },
   "options": {
@@ -182,7 +182,7 @@
     },
     "no_timescaledb": {
       "title": "TimescaleDB is niet geïnstalleerd op de database van Scribe",
-      "description": "Scribe schrijft naar `{host}`, maar daar is de TimescaleDB-extensie niet geïnstalleerd. Historie wordt nog steeds opgeslagen en blijft bevraagbaar — maar chunking en **compressie zijn niet beschikbaar**, dus de database groeit aanzienlijk sneller, en de sensoren voor grootte en compressie blijven leeg.\n\nInstalleer de extensie en voer `CREATE EXTENSION timescaledb;` uit op deze database, en herstart daarna Home Assistant. Deze melding verdwijnt zodra de extensie wordt gevonden."
+      "description": "Scribe schrijft naar `{host}`, maar daar is de TimescaleDB-extensie niet geïnstalleerd. Historie wordt nog steeds opgeslagen en blijft bevraagbaar — maar chunking en **compressie zijn niet beschikbaar**, dus de database groeit aanzienlijk sneller, en de sensoren voor grootte en compressie blijven leeg.\n\nInstalleer de extensie en voer `CREATE EXTENSION timescaledb;` uit op deze database, en herstart daarna Home Assistant. TimescaleDB moet ook de PostgreSQL-versie van de server ondersteunen, wat na elke nieuwe hoofdversie enkele maanden duurt. Deze melding verdwijnt zodra de extensie wordt gevonden."
     },
     "retention_failed": {
       "title": "Scribe kon het bewaarbeleid op {table} niet toepassen",
