@@ -27,7 +27,7 @@ From a fresh clone to a green test suite:
 
 ```
 uv venv --python 3.14 venv
-uv pip install --python venv/bin/python -r requirements_test.txt pytest-cov
+uv pip install --python venv/bin/python -r requirements_test.txt
 
 docker run -d --name scribe-test-db -e POSTGRES_PASSWORD=scribe \
     -e POSTGRES_DB=scribe -p 55432:5432 timescale/timescaledb:latest-pg17 \
@@ -37,7 +37,7 @@ venv/bin/ruff check . && venv/bin/ruff format --check .
 venv/bin/python -m pytest tests
 ```
 
-`uv` is only a convenient way to get Python 3.14. Any Python 3.14 works: `python3.14 -m venv venv`, then `venv/bin/pip install -r requirements_test.txt pytest-cov`.
+`uv` is only a convenient way to get Python 3.14. Any Python 3.14 works: `python3.14 -m venv venv`, then `venv/bin/pip install -r requirements_test.txt`.
 
 ---
 
@@ -227,22 +227,10 @@ Breaking one of these has caused a real bug before. Each is explained in a comme
 
 ## 5. Development environment
 
-- **Python 3.14**, the same as CI. Every `pytest-homeassistant-custom-component` release after 0.13.316 requires it. On 3.13, pip stays on an old release, and the tests run against a much older Home Assistant than CI does.
-- **The Home Assistant version under test is set by `pytest-homeassistant-custom-component`** in `requirements_test.txt`. Each release of that package pins exactly one Home Assistant version.
-- **Pin a release that maps to a stable Home Assistant, never a beta.** The test job gates releases, so it must not depend on a version that can still change. To see which Home Assistant a release pins:
-
-  ```
-  curl -s https://pypi.org/pypi/pytest-homeassistant-custom-component/<version>/json \
-    | python3 -c "import json,sys; print([r for r in json.load(sys.stdin)['info']['requires_dist'] if r.startswith('homeassistant')])"
-  ```
-
-- **Install with Home Assistant's own constraints.** pip never reads the `package_constraints.txt` Home Assistant ships, so an indirect dependency can move to a major version the test plugin does not work with, and every test errors in `plugins.py` (habluetooth 10, December 2026). After the first install, run it again with the file, as CI does:
-
-  ```
-  uv pip install --python venv/bin/python -r requirements_test.txt pytest-cov \
-      -c venv/lib/python3.14/site-packages/homeassistant/package_constraints.txt
-  ```
-
+- **Python 3.14**, the same as CI: Home Assistant requires it.
+- **The Home Assistant version under test is set by `pytest-homeassistant`** in `requirements_test.txt`. Home Assistant publishes that package itself, with each of its releases and under the same number: `pytest-homeassistant==2026.12.4` tests Home Assistant 2026.12.4.
+- **Pin a stable version, never a beta.** The test job gates releases, so it must not depend on a version that can still change. New versions, betas included, are tested by [upstream-watch](#69-every-new-home-assistant-release).
+- `pytest-homeassistant` starts at 2026.11. It replaced `pytest-homeassistant-custom-component`, which stopped at 2026.10.4 and is only used to test the oldest supported Home Assistant ([6.7](#67-testing-the-oldest-supported-home-assistant)). Tests import `MockConfigEntry` from `tests/ha_testing.py`, which takes it from whichever is installed.
 - `ruff` is pinned too (`requirements_test.txt`), with its rules listed in `ruff.toml`. A new ruff version therefore cannot fail the build on code nobody touched.
 
 ---
@@ -288,7 +276,7 @@ venv/bin/ruff check . && venv/bin/ruff format --check . \
 | `tests.yaml` | push to `master`, every pull request, and before each release | `ruff check`, `ruff format --check`, the whole suite against a TimescaleDB service container, **coverage ≥ 93 %**, and a second run of `tests/integration` that **fails if any integration test was skipped**. The `databases` jobs run `tests/integration` on every other supported PostgreSQL and TimescaleDB, with the same check on skips ([6.8](#68-testing-the-supported-databases)). Another job, `Minimum Home Assistant`, runs the same suite against the oldest Home Assistant `hacs.json` claims to support ([6.7](#67-testing-the-oldest-supported-home-assistant)). One more, `Upgrade from older releases`, runs `tests/upgrade` ([6.6](#66-upgrade-tests)) and fails if any of them was skipped; the first job leaves that folder out. |
 | `validate.yaml` | push to `master`, pull requests, daily | HACS validation and hassfest (Home Assistant's manifest and translation checks). |
 | `codeql.yaml` | push to `master`, pull requests, weekly | GitHub CodeQL security analysis. Results go to the Security tab. It does not block a merge. |
-| `upstream-watch.yaml` | Mondays, or by hand | The suite against the **latest Home Assistant pre-release**, ignoring the pin. It only runs on a schedule, so a failure sends an email and never blocks anything. A second job fails once TimescaleDB is published for PostgreSQL 19 ([6.8](#68-testing-the-supported-databases)). |
+| `upstream-watch.yaml` | every three hours, or by hand | The suite against **every new Home Assistant release**, betas included, ignoring the pin ([6.9](#69-every-new-home-assistant-release)). A failure sends an email and never blocks anything. On Mondays, a second job fails once TimescaleDB is published for PostgreSQL 19 ([6.8](#68-testing-the-supported-databases)). |
 | `release.yaml` | a `v*` tag is pushed | See [section 9](#9-releasing). |
 | `stale.yml` | daily | Marks issues stale after 21 days and closes them 7 days later (pull requests: 45 + 7). |
 
@@ -304,9 +292,9 @@ Use a separate virtual environment so `venv/` stays on the pinned version:
 
 ```
 uv venv --python 3.14 /tmp/venv-ha
-grep -v '^pytest-homeassistant-custom-component' requirements_test.txt > /tmp/req-ha.txt
+grep -v '^pytest-homeassistant' requirements_test.txt > /tmp/req-ha.txt
 uv pip install --python /tmp/venv-ha/bin/python -r /tmp/req-ha.txt \
-    pytest-homeassistant-custom-component==<version>
+    pytest-homeassistant==<version>
 /tmp/venv-ha/bin/python -m pytest tests --ignore=tests/integration -q
 ```
 
@@ -359,7 +347,9 @@ For each release, the `older_database` fixture (`tests/upgrade/conftest.py`):
 The `Minimum Home Assistant` CI job runs the suite (without `tests/upgrade`, a different question) against it. Two values in the job say which Home Assistant that is:
 
 - `FLOOR`, the version in `hacs.json`. The job **fails if the two stop matching**, so raising the floor cannot silently leave this job testing a Home Assistant nobody supports any more.
-- `PLUGIN`, the `pytest-homeassistant-custom-component` release pinning the oldest Home Assistant at or above the floor — today `0.13.317`, for Home Assistant 2026.3.1. Find it as in [section 5](#5-development-environment).
+- `PLUGIN`, the `pytest-homeassistant-custom-component` release pinning the oldest Home Assistant at or above the floor — today `0.13.317`, for Home Assistant 2026.3.1. Each release of that package pins one Home Assistant version, named in its `requires_dist` on PyPI. Once the floor is 2026.11 or later, this job uses `pytest-homeassistant` like the others, and the fallbacks in `tests/ha_testing.py` and `tests/upgrade/seed.py` go.
+
+pip never reads the `package_constraints.txt` Home Assistant ships, and that old package does not pin what it needs, so this job installs a second time with the file. Without it, every test errors in `plugins.py` (habluetooth 10, December 2026).
 
 To run it locally, build a virtual environment on that plugin release as in [6.4](#64-testing-against-another-home-assistant-version), and run `pytest tests --ignore=tests/upgrade`.
 
@@ -380,6 +370,18 @@ SCRIBE_TEST_DSN=postgresql://postgres:scribe@127.0.0.1:55433/scribe venv/bin/pyt
 - **Without TimescaleDB** (`postgres:19-alpine`, for instance), add `-m "not timescaledb"`. A test that needs the extension carries `@pytest.mark.timescaledb`: put it on any new one, or the PostgreSQL 19 job fails.
 - **The image of an old TimescaleDB is rarely needed**: `timescale/timescaledb` images hold the previous versions too. In a new database made from `template0`, `CREATE EXTENSION timescaledb VERSION '2.20.3'` gives the old one (`test_timescaledb_required.py` drops it and gets the current one back).
 - **PostgreSQL 19**: no TimescaleDB release supports it yet. The case is written in `database-list` and joins the jobs by itself once `timescale/timescaledb:latest-pg19` is published, without being able to fail the workflow (`experimental`). `upstream-watch.yaml` then fails to say so. Move the case to the list, drop `experimental`, update the READMEs and remove that job. TimescaleDB's `main` branch already accepts PostgreSQL 19, and the whole suite passed against it on 2026-12-29 (commit `dc8715d7`, 2.33.0-dev).
+
+### 6.9 Every new Home Assistant release
+
+`upstream-watch.yaml` looks for a new Home Assistant on PyPI every three hours (`scripts/home_assistant_versions.py`): the newest stable version and, when one is ahead of it, the newest beta. It runs the suite on each version it has not tested yet, in a job named after the version. Run it by hand on any version since 2026.11 with:
+
+```
+gh workflow run upstream-watch.yaml -f version=2026.12.4
+```
+
+- **A failure is an email**, sent by GitHub to whoever last changed the workflow's schedule, provided their account has *Settings → Notifications → Actions* set to email. There is one per version, not one per run: a tested version leaves a marker in the Actions cache. The version is tested again when the code changes, so a merged fix is checked at once, and after a week, when GitHub drops the marker.
+- **GitHub only runs a schedule from `master`**, may start it late, and suspends it after 60 days without activity in the repository. It sends an email then too.
+- **Never pipe pytest without `pipefail`.** Until December 2026 this workflow ran `pytest | tee` in the default shell, which returns the status of `tee`: it stayed green on 521 errors out of 522 tests. `defaults.run.shell: bash` turns `pipefail` on.
 
 ---
 
@@ -433,7 +435,7 @@ git switch master && git pull --ff-only
 - **Contributors** open pull requests from their fork, and CI runs on them. For a first-time contributor, GitHub waits for you to click **Approve and run** before running CI. Review, ask for changes if needed, then usually **squash and merge**, rewriting the message to follow [7.2](#72-commit-messages). GitHub keeps the contributor as the author.
 - **Dependabot** opens `ci:` pull requests once a month for GitHub Actions and for `requirements_test.txt`.
   - GitHub Actions and `ruff`: merge once CI is green. A new `ruff` can report new findings. Fix them in the same pull request or in a separate one.
-  - `pytest-homeassistant-custom-component`: **check which Home Assistant it pins first** ([section 5](#5-development-environment)). If it pins a beta, close the pull request with a comment saying so. When a release that pins a stable version exists, bump to it on a branch of your own.
+  - `pytest-homeassistant`: the number is the Home Assistant version, and Dependabot proposes stable ones only. upstream-watch has tested it already: merge once CI is green.
 
 ### 7.5 `master` is protected
 

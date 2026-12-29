@@ -90,7 +90,7 @@ def mock_create_pool(mock_pool):
 @pytest.fixture
 def mock_config_entry():
     """Mock config entry."""
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from tests.ha_testing import MockConfigEntry
     from custom_components.scribe.const import (
         DOMAIN,
         CONF_DB_URL,

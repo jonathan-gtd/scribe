@@ -30,7 +30,7 @@ from homeassistant.helpers import entity_registry as er
 
 from custom_components.scribe.writer import ScribeWriter, WriterConfig
 
-# Host must be the literal 127.0.0.1: pytest-homeassistant-custom-component
+# Host must be the literal 127.0.0.1: Home Assistant's test plugin
 # installs pytest-socket with only that address allowed.
 DSN = os.environ.get(
     "SCRIBE_TEST_DSN", "postgresql://postgres:scribe@127.0.0.1:55432/scribe"
@@ -196,7 +196,7 @@ async def scribe_entry(hass, clean_db):
     async_setup_entry actually wires: bus listeners, filters, services,
     coordinators and platforms.
     """
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from tests.ha_testing import MockConfigEntry
 
     from custom_components.scribe.const import (
         CONF_DB_URL,

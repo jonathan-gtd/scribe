@@ -16,7 +16,12 @@ import asyncpg
 import pytest
 from custom_components.scribe import writer as scribe_writer
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+# Not from tests/ha_testing.py: this file runs alone, in the old worktree.
+try:
+    from pytest_homeassistant.common import MockConfigEntry
+except ImportError:
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 DSN = os.environ["SCRIBE_UPGRADE_DSN"]
 

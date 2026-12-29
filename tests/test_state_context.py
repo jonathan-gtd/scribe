@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from tests.ha_testing import MockConfigEntry
 
 from homeassistant.const import EVENT_STATE_CHANGED
 from homeassistant.core import Context, Event
