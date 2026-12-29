@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **Renaming an entity onto an old, compressed history could duplicate it or fail**: when a replaced device takes back the name of the one it replaces, Scribe folds both histories into one, and first deletes the readings the two have at the same instant. On compressed chunks, TimescaleDB could find nothing to delete, depending on how it planned the query. Up to TimescaleDB 2.27, both readings were then kept, in spite of the key that forbids it; since 2.28, the rename could fail and leave the history under two names. The shared instants are now read first, and the deletion finds them on every version tested, from 2.17 to 2.32.
+- **The README's standard Docker command named an image that does not exist**: `timescale/timescaledb:pg18` is `timescale/timescaledb:latest-pg18`.
+
+### Added
+- **Supported PostgreSQL and TimescaleDB versions are stated, and each one is tested**: PostgreSQL 16, 17 and 18 with TimescaleDB 2.20 or later (2.23 for 18), and PostgreSQL 15 with TimescaleDB 2.28, its last. The whole integration suite runs on each of them, where only PostgreSQL 17 was tested before. No TimescaleDB release supports PostgreSQL 19 yet: a new installation is refused there, and the message now says that TimescaleDB has to support the server's PostgreSQL version. An installation that already records without TimescaleDB is tested on PostgreSQL 19 too.
+- **A half-updated TimescaleDB is named in the log**: a new image brings a new TimescaleDB to the server, but each database keeps the old one until `ALTER EXTENSION timescaledb UPDATE` is run in it. Left that way, a TimescaleDB older than November 2026 has every background job marked as failed on PostgreSQL 16.16, 17.12 and 18.7. Scribe now logs both versions and the command when they differ, and the README explains the update.
+- **System information and diagnostics show the PostgreSQL and TimescaleDB versions in use.**
+
+### Changed
+- **asyncpg 0.32 or later is required**, the first version that supports PostgreSQL 19.
+- **The compression settings are read from TimescaleDB's current view**: the one Scribe read since 4.6.2 is deprecated and will be removed, which would have brought back an exclusive lock on the tables at every start (#122).
+
 ## [4.7.0] - 2026-12-11
 
 ### Added
