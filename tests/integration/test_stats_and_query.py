@@ -6,6 +6,7 @@ import pytest
 from .conftest import make_writer, write_event, write_states
 
 
+@pytest.mark.timescaledb
 @pytest.mark.asyncio
 async def test_stats_report_real_chunks(writer, db):
     """Chunk counts come from TimescaleDB and reflect actual written data."""
@@ -23,6 +24,7 @@ async def test_stats_report_real_chunks(writer, db):
     assert stats["events_total_size"] > 0
 
 
+@pytest.mark.timescaledb
 @pytest.mark.asyncio
 async def test_stats_types_are_selective(writer, db):
     """stats_type narrows the work done: 'chunk' must not compute sizes."""
@@ -37,6 +39,7 @@ async def test_stats_types_are_selective(writer, db):
     assert "states_total_chunks" not in size_only
 
 
+@pytest.mark.timescaledb
 @pytest.mark.asyncio
 async def test_stats_skip_disabled_tables(hass, clean_db):
     """With record_events=False no events stats are produced."""

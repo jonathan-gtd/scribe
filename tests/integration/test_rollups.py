@@ -15,6 +15,9 @@ from custom_components.scribe.writer import ISSUE_ROLLUPS_FAILED
 
 from .conftest import BASE_TIME, make_writer
 
+# Everything here is a TimescaleDB feature: see pytest.ini.
+pytestmark = pytest.mark.timescaledb
+
 
 async def _relation_exists(pool, name):
     async with pool.acquire() as conn:

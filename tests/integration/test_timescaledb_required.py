@@ -26,6 +26,7 @@ async def _drop_extension(dsn):
         await conn.close()
 
 
+@pytest.mark.timescaledb
 @pytest.mark.asyncio
 async def test_extension_is_enabled_when_missing(clean_db, socket_enabled):
     """A forgotten `CREATE EXTENSION` is fixed rather than reported."""
@@ -41,6 +42,7 @@ async def test_extension_is_enabled_when_missing(clean_db, socket_enabled):
         await conn.close()
 
 
+@pytest.mark.timescaledb
 @pytest.mark.asyncio
 async def test_already_enabled_is_a_no_op(clean_db, socket_enabled):
     conn = await asyncpg.connect(DSN)
@@ -51,6 +53,7 @@ async def test_already_enabled_is_a_no_op(clean_db, socket_enabled):
         await conn.close()
 
 
+@pytest.mark.timescaledb
 @pytest.mark.asyncio
 async def test_setup_is_accepted_on_a_timescaledb_database(clean_db, socket_enabled):
     assert await _check_database(DSN) is None
@@ -81,6 +84,7 @@ async def test_unreachable_database_is_a_connection_error(socket_enabled):
     )
 
 
+@pytest.mark.timescaledb
 @pytest.mark.asyncio
 async def test_a_started_writer_enables_it_too(hass, clean_db, socket_enabled):
     """The gate is in the config flow; the writer must not depend on it."""

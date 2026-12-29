@@ -257,6 +257,7 @@ async def test_the_startup_snapshot_records_the_same_context(hass, scribe_entry)
     }
 
 
+@pytest.mark.timescaledb
 @pytest.mark.asyncio
 async def test_turning_it_on_over_compressed_history(hass, clean_db):
     """History written before, compressed or not, stays — with a NULL context."""

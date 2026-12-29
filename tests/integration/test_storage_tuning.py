@@ -16,6 +16,9 @@ import pytest
 
 from .conftest import BASE_TIME, DSN, make_writer, write_states
 
+# Everything here is a TimescaleDB feature: see pytest.ini.
+pytestmark = pytest.mark.timescaledb
+
 
 async def _chunk_interval(pool, table):
     async with pool.acquire() as conn:

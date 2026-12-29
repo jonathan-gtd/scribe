@@ -56,6 +56,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install homeassistant
           pip install -r requirements_test.txt
+          # Home Assistant's own pins: see the first job.
+          pip install -r requirements_test.txt -c "$(python -c 'import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).with_name("package_constraints.txt"))')"
+          # Home Assistant pins what its own integrations need in a constraints
+          # file pip never reads by itself. Without it a dependency's new major
+          # version breaks the test plugin (habluetooth 10 did).
+          pip install -r requirements_test.txt -c "$(python -c 'import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).with_name("package_constraints.txt"))')"
           
       - name: Lint with ruff
         # ruff is pinned in requirements_test.txt and its rule set is declared
@@ -99,6 +105,129 @@ jobs:
             echo "::error::Integration tests skipped — the TimescaleDB service is unreachable."
             exit 1
           fi
+
+  # Which databases the next job runs against. PostgreSQL 17 with the current
+  # TimescaleDB is not in the list: the first job covers it, coverage included.
+  database-list:
+    name: List the databases to test
+    runs-on: ubuntu-latest
+    outputs:
+      cases: ${{ steps.list.outputs.cases }}
+    steps:
+      - name: List them
+        id: list
+        # The versions named here are the ones the READMEs announce.
+        # `args` goes to pytest; `experimental` cannot fail the workflow.
+        run: |
+          cat > cases.json <<'JSON'
+          [
+            {"name": "PostgreSQL 15, its last TimescaleDB (2.28)", "image": "timescale/timescaledb:latest-pg15", "timescaledb": true},
+            {"name": "PostgreSQL 16, oldest TimescaleDB (2.20)", "image": "timescale/timescaledb:2.20.3-pg16", "timescaledb": true},
+            {"name": "PostgreSQL 16", "image": "timescale/timescaledb:latest-pg16", "timescaledb": true},
+            {"name": "PostgreSQL 18, oldest TimescaleDB (2.23)", "image": "timescale/timescaledb:2.23.0-pg18", "timescaledb": true},
+            {"name": "PostgreSQL 18", "image": "timescale/timescaledb:latest-pg18", "timescaledb": true},
+            {"name": "PostgreSQL 19, without TimescaleDB", "image": "postgres:19-alpine", "timescaledb": false, "args": "-m 'not timescaledb'"}
+          ]
+          JSON
+          # No TimescaleDB release supports PostgreSQL 19 yet (2.32 stops at
+          # 18). The case is ready and joins the list the day the image exists;
+          # upstream-watch.yaml then says so.
+          NEXT=timescale/timescaledb:latest-pg19
+          if docker manifest inspect "$NEXT" > /dev/null 2>&1; then
+            jq --arg image "$NEXT" '. + [{name: "PostgreSQL 19", image: $image, timescaledb: true, experimental: true}]' cases.json > all.json
+          else
+            echo "::notice::$NEXT is not published yet: PostgreSQL 19 is only tested without TimescaleDB."
+            cp cases.json all.json
+          fi
+          echo "cases=$(jq -c . all.json)" >> "$GITHUB_OUTPUT"
+
+  databases:
+    name: ${{ matrix.name }}
+    needs: database-list
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.experimental || false }}
+    strategy:
+      # One version failing says nothing about the others.
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.database-list.outputs.cases) }}
+
+    services:
+      database:
+        image: ${{ matrix.image }}
+        env:
+          POSTGRES_PASSWORD: scribe
+          POSTGRES_DB: scribe
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Keep TimescaleDB's background jobs out of the tests
+        # See the comment on the first job.
+        if: matrix.timescaledb
+        run: |
+          docker exec ${{ job.services.database.id }} \
+            psql -U postgres -c "ALTER SYSTEM SET timescaledb.max_background_workers = 0"
+          docker restart ${{ job.services.database.id }}
+          until docker exec ${{ job.services.database.id }} pg_isready -U postgres -q; do sleep 1; done
+
+      - name: Report the versions under test
+        run: |
+          docker exec ${{ job.services.database.id }} psql -U postgres -d scribe -At -c \
+            "SELECT 'PostgreSQL ' || current_setting('server_version') || ', TimescaleDB ' || coalesce((SELECT default_version FROM pg_available_extensions WHERE name = 'timescaledb'), 'not available')" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          allow-prereleases: true
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install homeassistant
+          pip install -r requirements_test.txt
+          # Home Assistant's own pins: see the first job.
+          pip install -r requirements_test.txt -c "$(python -c 'import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).with_name("package_constraints.txt"))')"
+
+      - name: Integration tests
+        env:
+          SCRIBE_TEST_DSN: postgresql://postgres:scribe@127.0.0.1:55432/scribe
+        run: |
+          set -o pipefail  # a failing test must fail the step, not tee
+          pytest tests/integration -q --no-header -p no:cacheprovider ${{ matrix.args }} \
+            | tee /tmp/integration.txt
+
+      - name: Verify integration tests actually ran
+        # They skip silently when no database answers. Tests deselected by
+        # `args` are not skipped, so plain PostgreSQL passes this too.
+        run: |
+          if grep -q "skipped" /tmp/integration.txt; then
+            echo "::error::Integration tests skipped — the database is unreachable."
+            exit 1
+          fi
+
+  supported-databases:
+    # One name for the whole list, whatever it holds: the check to require in
+    # the branch protection rule (docs/DEVELOPMENT.md, section 7.5).
+    name: Supported databases
+    needs: [test, databases]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every supported version passed
+        run: |
+          echo "PostgreSQL 17: ${{ needs.test.result }}, the others: ${{ needs.databases.result }}"
+          [ "${{ needs.test.result }}" = success ] && [ "${{ needs.databases.result }}" = success ]
 
   minimum:
     name: Minimum Home Assistant
@@ -161,6 +290,9 @@ jobs:
           python -m pip install --upgrade pip
           grep -v '^pytest-homeassistant-custom-component' requirements_test.txt > /tmp/requirements-minimum.txt
           pip install -r /tmp/requirements-minimum.txt "pytest-homeassistant-custom-component==$PLUGIN"
+          # Home Assistant's own pins: see the first job.
+          pip install -r /tmp/requirements-minimum.txt "pytest-homeassistant-custom-component==$PLUGIN" \
+            -c "$(python -c 'import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).with_name("package_constraints.txt"))')"
           python -c "import homeassistant.const as c; print('Home Assistant', c.__version__)"
 
       - name: Test against the floor
@@ -220,6 +352,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install homeassistant
           pip install -r requirements_test.txt
+          # Home Assistant's own pins: see the first job.
+          pip install -r requirements_test.txt -c "$(python -c 'import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).with_name("package_constraints.txt"))')"
 
       - name: Upgrade from each older release
         # Skipped means no database or no tags reached the tests, which must

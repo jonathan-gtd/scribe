@@ -111,6 +111,7 @@ async def test_the_view_reads_the_history_back(schema_writer):
     assert [dict(r) for r in rows] == [{"entity_id": "sensor.moved", "state": "21.5"}]
 
 
+@pytest.mark.timescaledb
 @pytest.mark.asyncio
 async def test_the_hypertable_belongs_to_the_configured_schema(schema_writer):
     async with schema_writer._pool.acquire() as conn:
@@ -122,6 +123,7 @@ async def test_the_hypertable_belongs_to_the_configured_schema(schema_writer):
     assert [r["hypertable_schema"] for r in schemas] == [SCHEMA]
 
 
+@pytest.mark.timescaledb
 @pytest.mark.asyncio
 async def test_retention_applies_to_this_schemas_hypertable(
     hass, clean_db, clean_schema
@@ -172,6 +174,7 @@ async def test_two_schemas_keep_separate_histories(hass, clean_db, clean_schema)
     assert (in_public, in_alt) == (1, 3)
 
 
+@pytest.mark.timescaledb
 @pytest.mark.asyncio
 async def test_statistics_count_only_this_schemas_chunks(hass, clean_db, clean_schema):
     """Same table name in two schemas must not have its chunks counted twice."""

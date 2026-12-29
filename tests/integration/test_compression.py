@@ -18,6 +18,9 @@ from .conftest import (
     write_states,
 )
 
+# Everything here is a TimescaleDB feature: see pytest.ini.
+pytestmark = pytest.mark.timescaledb
+
 
 async def _compress_all_states_chunks(pool):
     """Compress every states_raw chunk and return how many were compressed."""
