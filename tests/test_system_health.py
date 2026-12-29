@@ -86,3 +86,17 @@ async def test_a_setup_that_never_finished_still_reports(hass):
 
     assert info["database"] == "not set up"
     assert "connected" not in info
+
+
+@pytest.mark.asyncio
+async def test_it_names_the_versions_the_server_runs(hass, writer):
+    """The first thing to know about a database that misbehaves."""
+    hass.data[DOMAIN] = {"entry": {"writer": writer}}
+    writer._has_timescaledb = True
+    writer._postgresql_version = "18.7"
+    writer._timescaledb_version = "2.32.3"
+
+    info = await system_health_info(hass)
+
+    assert info["postgresql"] == "18.7"
+    assert info["timescaledb"] == "2.32.3"

@@ -102,3 +102,17 @@ jobs:
               echo "None on Home Assistant \`${HA_VERSION}\`."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+  postgresql-19:
+    # Fails, so that GitHub sends the email, once TimescaleDB is published for
+    # PostgreSQL 19. Remove this job when the version is announced.
+    name: TimescaleDB for PostgreSQL 19
+    runs-on: ubuntu-latest
+    steps:
+      - name: Look for the image
+        run: |
+          if docker manifest inspect timescale/timescaledb:latest-pg19 > /dev/null 2>&1; then
+            echo "::error::TimescaleDB is available for PostgreSQL 19. If the PostgreSQL 19 case of tests.yaml passes, list it with the supported versions there and in the READMEs, then remove this job."
+            exit 1
+          fi
+          echo "Not published yet." >> "$GITHUB_STEP_SUMMARY"

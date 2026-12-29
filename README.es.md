@@ -74,6 +74,14 @@ Usa el servicio `scribe.query`, así que **no hay una segunda conexión a la bas
 
 Necesitas una instancia de TimescaleDB en funcionamiento. Recomiendo PostgreSQL 17 o 18.
 
+| PostgreSQL | TimescaleDB | |
+|---|---|---|
+| 16, 17, 18 | 2.20 o posterior (2.23 o posterior para 18), probado hasta 2.32 | ✅ |
+| 15 | 2.28, la última para PostgreSQL 15 | ✅ |
+| 19 | ninguna por ahora: la 2.32 llega hasta PostgreSQL 18 | ⏳ |
+
+> **PostgreSQL 19**: una instalación nueva se rechaza ahí hasta que TimescaleDB lo admita. Quédate en 18 por ahora. Scribe sí está probado en él: una instalación que ya registra sin TimescaleDB sigue haciéndolo en PostgreSQL 19, sin chunks, compresión ni retención.
+
 > **❗ Importante** — **La extensión TimescaleDB es obligatoria.** La división en chunks, la
 > compresión, la retención y los sensores de tamaño son la razón de ser de
 > Scribe, y ninguno existe en PostgreSQL a secas. Una instalación nueva se
@@ -96,7 +104,7 @@ Si usas Home Assistant OS, recomiendo el [complemento TimescaleDB](https://githu
 docker run -d --name timescaledb -p 5432:5432 -e POSTGRES_PASSWORD=password timescale/timescaledb-ha:pg18
 
 # Estándar
-docker run -d --name timescaledb -p 5432:5432 -e POSTGRES_PASSWORD=password timescale/timescaledb:pg18
+docker run -d --name timescaledb -p 5432:5432 -e POSTGRES_PASSWORD=password timescale/timescaledb:latest-pg18
 ```
 
 Crea la base de datos y el usuario:
@@ -112,6 +120,16 @@ GRANT ALL ON SCHEMA public TO scribe;
 ```
 
 `ENCODING 'UTF8'` es importante: sin él, la base toma la codificación por defecto del servidor, `SQL_ASCII` en un servidor inicializado con la locale C, y Scribe no puede guardar en ella `°C` ni ningún otro carácter no ASCII. Comprueba una base existente con `SHOW server_encoding;`.
+
+#### Actualizar TimescaleDB
+
+Una imagen nueva solo lleva la versión nueva al servidor. Cada base de datos conserva la antigua hasta que actualizas la extensión en ella:
+
+```bash
+docker exec -it timescaledb psql -X -U postgres -d scribe -c "ALTER EXTENSION timescaledb UPDATE;"
+```
+
+Hazlo justo después de cambiar la imagen: con un TimescaleDB anterior a noviembre de 2026, PostgreSQL 16.16, 17.12 y 18.7 marcan como fallidas todas las tareas en segundo plano (compresión, retención, resúmenes). El registro de Scribe nombra ambas versiones cuando difieren, y **Ajustes → Sistema → Reparaciones → ⋮ → Información del sistema** muestra las que están en uso.
 
 </details>
 

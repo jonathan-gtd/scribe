@@ -20,6 +20,7 @@ from custom_components.scribe.diagnostics import async_get_config_entry_diagnost
 from .conftest import DSN
 
 
+@pytest.mark.timescaledb
 @pytest.mark.asyncio
 async def test_config_flow_accepts_a_reachable_database(hass, clean_db):
     """A working DSN creates the entry."""
@@ -66,6 +67,7 @@ async def test_config_flow_rejects_an_unreachable_host(hass, clean_db):
     assert result["errors"]["base"] == "cannot_connect"
 
 
+@pytest.mark.timescaledb
 @pytest.mark.asyncio
 async def test_config_flow_normalizes_a_sqlalchemy_dsn(hass, clean_db):
     """postgresql+asyncpg:// URLs are accepted: users copy them from LTSS docs."""

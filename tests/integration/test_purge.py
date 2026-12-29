@@ -103,6 +103,7 @@ async def test_events_are_only_purged_when_asked(hass, writer: ScribeWriter):
     assert purged["events"] == 1
 
 
+@pytest.mark.timescaledb
 @pytest.mark.asyncio
 async def test_purging_compressed_history_works(hass, writer: ScribeWriter):
     """Most of a real history is compressed; a purge that stopped there is useless."""

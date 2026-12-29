@@ -236,6 +236,13 @@ Breaking one of these has caused a real bug before. Each is explained in a comme
     | python3 -c "import json,sys; print([r for r in json.load(sys.stdin)['info']['requires_dist'] if r.startswith('homeassistant')])"
   ```
 
+- **Install with Home Assistant's own constraints.** pip never reads the `package_constraints.txt` Home Assistant ships, so an indirect dependency can move to a major version the test plugin does not work with, and every test errors in `plugins.py` (habluetooth 10, December 2026). After the first install, run it again with the file, as CI does:
+
+  ```
+  uv pip install --python venv/bin/python -r requirements_test.txt pytest-cov \
+      -c venv/lib/python3.14/site-packages/homeassistant/package_constraints.txt
+  ```
+
 - `ruff` is pinned too (`requirements_test.txt`), with its rules listed in `ruff.toml`. A new ruff version therefore cannot fail the build on code nobody touched.
 
 ---
@@ -278,10 +285,10 @@ venv/bin/ruff check . && venv/bin/ruff format --check . \
 
 | Workflow | When | What |
 |---|---|---|
-| `tests.yaml` | push to `master`, every pull request, and before each release | `ruff check`, `ruff format --check`, the whole suite against a TimescaleDB service container, **coverage ≥ 93 %**, and a second run of `tests/integration` that **fails if any integration test was skipped**. A second job, `Minimum Home Assistant`, runs the same suite against the oldest Home Assistant `hacs.json` claims to support ([6.7](#67-testing-the-oldest-supported-home-assistant)). A third, `Upgrade from older releases`, runs `tests/upgrade` ([6.6](#66-upgrade-tests)) and fails if any of them was skipped; the first job leaves that folder out. |
+| `tests.yaml` | push to `master`, every pull request, and before each release | `ruff check`, `ruff format --check`, the whole suite against a TimescaleDB service container, **coverage ≥ 93 %**, and a second run of `tests/integration` that **fails if any integration test was skipped**. The `databases` jobs run `tests/integration` on every other supported PostgreSQL and TimescaleDB, with the same check on skips ([6.8](#68-testing-the-supported-databases)). Another job, `Minimum Home Assistant`, runs the same suite against the oldest Home Assistant `hacs.json` claims to support ([6.7](#67-testing-the-oldest-supported-home-assistant)). One more, `Upgrade from older releases`, runs `tests/upgrade` ([6.6](#66-upgrade-tests)) and fails if any of them was skipped; the first job leaves that folder out. |
 | `validate.yaml` | push to `master`, pull requests, daily | HACS validation and hassfest (Home Assistant's manifest and translation checks). |
 | `codeql.yaml` | push to `master`, pull requests, weekly | GitHub CodeQL security analysis. Results go to the Security tab. It does not block a merge. |
-| `upstream-watch.yaml` | Mondays, or by hand | The suite against the **latest Home Assistant pre-release**, ignoring the pin. It only runs on a schedule, so a failure sends an email and never blocks anything. |
+| `upstream-watch.yaml` | Mondays, or by hand | The suite against the **latest Home Assistant pre-release**, ignoring the pin. It only runs on a schedule, so a failure sends an email and never blocks anything. A second job fails once TimescaleDB is published for PostgreSQL 19 ([6.8](#68-testing-the-supported-databases)). |
 | `release.yaml` | a `v*` tag is pushed | See [section 9](#9-releasing). |
 | `stale.yml` | daily | Marks issues stale after 21 days and closes them 7 days later (pull requests: 45 + 7). |
 
@@ -358,6 +365,22 @@ To run it locally, build a virtual environment on that plugin release as in [6.4
 
 **When raising the floor in `hacs.json`**: set `FLOOR` to the new version, set `PLUGIN` to the matching release, and go through [section 13](#13-home-assistant-compatibility) — that is the moment the compatibility shims listed there can go.
 
+### 6.8 Testing the supported databases
+
+The READMEs announce PostgreSQL and TimescaleDB versions, and CI runs the integration tests on each: PostgreSQL 17 in the first job, the others in the `databases` jobs, whose list is in the `database-list` job of `tests.yaml`. **Announcing a version and adding it to that list go together.** `Supported databases` is the one check that sums them up.
+
+To run one locally, start another image on another port and point the tests at it:
+
+```
+docker run -d --name scribe-test-pg18 -e POSTGRES_PASSWORD=scribe -e POSTGRES_DB=scribe \
+    -p 55433:5432 timescale/timescaledb:latest-pg18 -c timescaledb.max_background_workers=0
+SCRIBE_TEST_DSN=postgresql://postgres:scribe@127.0.0.1:55433/scribe venv/bin/python -m pytest tests/integration
+```
+
+- **Without TimescaleDB** (`postgres:19-alpine`, for instance), add `-m "not timescaledb"`. A test that needs the extension carries `@pytest.mark.timescaledb`: put it on any new one, or the PostgreSQL 19 job fails.
+- **The image of an old TimescaleDB is rarely needed**: `timescale/timescaledb` images hold the previous versions too. In a new database made from `template0`, `CREATE EXTENSION timescaledb VERSION '2.20.3'` gives the old one (`test_timescaledb_required.py` drops it and gets the current one back).
+- **PostgreSQL 19**: no TimescaleDB release supports it yet. The case is written in `database-list` and joins the jobs by itself once `timescale/timescaledb:latest-pg19` is published, without being able to fail the workflow (`experimental`). `upstream-watch.yaml` then fails to say so. Move the case to the list, drop `experimental`, update the READMEs and remove that job. TimescaleDB's `main` branch already accepts PostgreSQL 19, and the whole suite passed against it on 2026-12-29 (commit `dc8715d7`, 2.33.0-dev).
+
 ---
 
 ## 7. Branches, commits and pull requests
@@ -417,7 +440,7 @@ git switch master && git pull --ff-only
 `master` has a branch protection rule (GitHub → Settings → Branches), which applies to administrators too:
 
 - **A pull request is required to change it**, with 0 required approvals: a single maintainer cannot approve their own pull request. A direct `git push` to `master` is refused.
-- **These checks must pass before merging**: `Run Unit Tests`, `Upgrade from older releases`, `HACS`, `Hassfest`. CodeQL stays advisory.
+- **These checks must pass before merging**: `Run Unit Tests`, `Upgrade from older releases`, `HACS`, `Hassfest`. CodeQL stays advisory. `Supported databases` is meant to join them.
 - **Force pushes and deleting the branch are refused.**
 - Branches do not have to be up to date with `master` before merging.
 

@@ -54,6 +54,7 @@ async def test_entities_entity_id_is_unique(writer, db):
             await conn.execute("INSERT INTO entities (entity_id) VALUES ('sensor.dup')")
 
 
+@pytest.mark.timescaledb
 @pytest.mark.asyncio
 async def test_hypertables_are_created(writer, db):
     """states_raw and events are TimescaleDB hypertables, not plain tables."""

@@ -14,12 +14,12 @@
     },
     "error": {
       "cannot_connect": "Verbindung zur Datenbank fehlgeschlagen.",
-      "no_timescaledb": "Verbunden, aber diese Datenbank hat keine TimescaleDB-Erweiterung, und Scribe konnte sie nicht aktivieren. Scribe ist eine TimescaleDB-Integration: Ohne sie gibt es kein Chunking, keine Komprimierung und keine Aufbewahrung, und die Datenbank wächst um ein Vielfaches schneller. Führe `CREATE EXTENSION timescaledb;` auf dieser Datenbank aus (der Benutzer braucht dort das Recht CREATE) oder richte Scribe auf eine TimescaleDB-Instanz."
+      "no_timescaledb": "Verbunden, aber diese Datenbank hat keine TimescaleDB-Erweiterung, und Scribe konnte sie nicht aktivieren. Scribe ist eine TimescaleDB-Integration: Ohne sie gibt es kein Chunking, keine Komprimierung und keine Aufbewahrung, und die Datenbank wächst um ein Vielfaches schneller. Führe `CREATE EXTENSION timescaledb;` auf dieser Datenbank aus (der Benutzer braucht dort das Recht CREATE) oder richte Scribe auf eine TimescaleDB-Instanz. TimescaleDB muss außerdem die PostgreSQL-Version des Servers unterstützen, was nach jeder neuen Hauptversion einige Monate dauert."
     },
     "abort": {
       "already_configured": "Scribe ist bereits konfiguriert.",
       "single_instance_allowed": "Es ist nur eine Scribe-Instanz zulässig.",
-      "no_timescaledb": "Diese Datenbank hat keine TimescaleDB-Erweiterung, und Scribe konnte sie nicht aktivieren — die Einrichtung wurde daher abgelehnt. Führe `CREATE EXTENSION timescaledb;` darauf aus und starte Home Assistant neu."
+      "no_timescaledb": "Diese Datenbank hat keine TimescaleDB-Erweiterung, und Scribe konnte sie nicht aktivieren — die Einrichtung wurde daher abgelehnt. Führe `CREATE EXTENSION timescaledb;` darauf aus und starte Home Assistant neu. TimescaleDB muss außerdem die PostgreSQL-Version des Servers unterstützen, was nach jeder neuen Hauptversion einige Monate dauert."
     }
   },
   "options": {
@@ -182,7 +182,7 @@
     },
     "no_timescaledb": {
       "title": "TimescaleDB ist auf Scribes Datenbank nicht installiert",
-      "description": "Scribe zeichnet nach `{host}` auf, aber dort ist die TimescaleDB-Erweiterung nicht installiert. Der Verlauf wird weiterhin gespeichert und bleibt abfragbar — Chunking und **Komprimierung stehen jedoch nicht zur Verfügung**, die Datenbank wächst deutlich schneller, und die Größen- und Komprimierungssensoren bleiben leer.\n\nInstalliere die Erweiterung, führe `CREATE EXTENSION timescaledb;` auf dieser Datenbank aus und starte Home Assistant neu. Der Hinweis verschwindet, sobald die Erweiterung erkannt wird."
+      "description": "Scribe zeichnet nach `{host}` auf, aber dort ist die TimescaleDB-Erweiterung nicht installiert. Der Verlauf wird weiterhin gespeichert und bleibt abfragbar — Chunking und **Komprimierung stehen jedoch nicht zur Verfügung**, die Datenbank wächst deutlich schneller, und die Größen- und Komprimierungssensoren bleiben leer.\n\nInstalliere die Erweiterung, führe `CREATE EXTENSION timescaledb;` auf dieser Datenbank aus und starte Home Assistant neu. TimescaleDB muss außerdem die PostgreSQL-Version des Servers unterstützen, was nach jeder neuen Hauptversion einige Monate dauert. Der Hinweis verschwindet, sobald die Erweiterung erkannt wird."
     },
     "retention_failed": {
       "title": "Scribe konnte die Aufbewahrungsrichtlinie auf {table} nicht anwenden",

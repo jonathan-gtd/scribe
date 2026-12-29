@@ -12,6 +12,9 @@ import pytest
 
 from .conftest import BASE_TIME, make_writer
 
+# Everything here is a TimescaleDB feature: see pytest.ini.
+pytestmark = pytest.mark.timescaledb
+
 
 async def _retention_jobs(pool, table):
     async with pool.acquire() as conn:

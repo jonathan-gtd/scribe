@@ -164,6 +164,7 @@ async def test_dropping_data_without_buffering_raises_an_issue(hass, clean_db):
         await w.stop()
 
 
+@pytest.mark.timescaledb
 @pytest.mark.asyncio
 async def test_no_issue_on_a_healthy_writer(hass, writer, db):
     """A working setup must leave the Repairs panel empty."""
@@ -177,12 +178,14 @@ async def test_no_issue_on_a_healthy_writer(hass, writer, db):
     assert scribe_issues == []
 
 
+@pytest.mark.timescaledb
 @pytest.mark.asyncio
 async def test_timescaledb_present_raises_nothing(writer, hass):
     """The extension is installed here, so no warning is due."""
     assert get_issue(hass, ISSUE_NO_TIMESCALEDB) is None
 
 
+@pytest.mark.timescaledb
 @pytest.mark.asyncio
 async def test_missing_timescaledb_raises_an_issue(hass, clean_db, monkeypatch):
     """On plain PostgreSQL, compression silently does nothing — warn about it."""

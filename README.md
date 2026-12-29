@@ -72,6 +72,14 @@ It talks to Scribe through the `scribe.query` service, so there is **no second d
 
 You need a running TimescaleDB instance. I recommend PostgreSQL 17 or 18.
 
+| PostgreSQL | TimescaleDB | |
+|---|---|---|
+| 16, 17, 18 | 2.20 or later (2.23 or later for 18), tested up to 2.32 | ✅ |
+| 15 | 2.28, the last one for PostgreSQL 15 | ✅ |
+| 19 | none yet: 2.32 stops at PostgreSQL 18 | ⏳ |
+
+> **PostgreSQL 19**: a new installation is refused there until TimescaleDB supports it. Stay on 18 for now. Scribe itself is tested on it: an installation that already records without TimescaleDB keeps doing so on PostgreSQL 19, without chunks, compression or retention.
+
 > **❗ Important** — **The TimescaleDB extension is required.** Chunking, compression, retention
 > and the size sensors are the whole point of Scribe, and none of them exist on
 > plain PostgreSQL. A new installation is refused if the extension is missing —
@@ -93,7 +101,7 @@ If you are running Home Assistant OS, I recommend using the [TimescaleDB Add-on]
 docker run -d --name timescaledb -p 5432:5432 -e POSTGRES_PASSWORD=password timescale/timescaledb-ha:pg18
 
 # Standard
-docker run -d --name timescaledb -p 5432:5432 -e POSTGRES_PASSWORD=password timescale/timescaledb:pg18
+docker run -d --name timescaledb -p 5432:5432 -e POSTGRES_PASSWORD=password timescale/timescaledb:latest-pg18
 ```
 
 Create the database and user:
@@ -109,6 +117,16 @@ GRANT ALL ON SCHEMA public TO scribe;
 ```
 
 `ENCODING 'UTF8'` matters: without it the database takes the server's default, which is `SQL_ASCII` on a server initialized with the C locale, and Scribe cannot store `°C` or any other non-ASCII character in it. Check an existing database with `SHOW server_encoding;`.
+
+#### Updating TimescaleDB
+
+A new image only brings the new version to the server. Each database keeps the old one until you update the extension in it:
+
+```bash
+docker exec -it timescaledb psql -X -U postgres -d scribe -c "ALTER EXTENSION timescaledb UPDATE;"
+```
+
+Do it right after changing the image: with a TimescaleDB older than November 2026, PostgreSQL 16.16, 17.12 and 18.7 mark every background job (compression, retention, summaries) as failed. Scribe's log names both versions when they differ, and **Settings → System → Repairs → ⋮ → System information** shows the ones in use.
 
 </details>
 

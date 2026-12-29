@@ -281,6 +281,7 @@ async def test_stats_coordinators_are_off_by_default(hass, scribe_entry):
     assert hass.data[DOMAIN][entry.entry_id]["size_coordinator"] is None
 
 
+@pytest.mark.timescaledb
 @pytest.mark.asyncio
 async def test_enabled_stats_coordinator_reads_the_real_database(hass, scribe_entry):
     """Once enabled, the coordinator's data comes from TimescaleDB itself."""

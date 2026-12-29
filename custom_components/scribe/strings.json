@@ -14,12 +14,12 @@
     },
     "error": {
       "cannot_connect": "Could not connect to the database. Check the URL and make sure PostgreSQL is reachable.",
-      "no_timescaledb": "Connected, but this database has no TimescaleDB extension and Scribe could not enable it. Scribe is a TimescaleDB integration: without it there is no chunking, no compression and no retention, and the database grows several times faster. Run `CREATE EXTENSION timescaledb;` on this database (the user needs CREATE on it), or point Scribe at a TimescaleDB instance."
+      "no_timescaledb": "Connected, but this database has no TimescaleDB extension and Scribe could not enable it. Scribe is a TimescaleDB integration: without it there is no chunking, no compression and no retention, and the database grows several times faster. Run `CREATE EXTENSION timescaledb;` on this database (the user needs CREATE on it), or point Scribe at a TimescaleDB instance. TimescaleDB must also support the server's PostgreSQL version, which takes it a few months after each new major version."
     },
     "abort": {
       "already_configured": "Scribe is already configured. Use **Configure** to change settings.",
       "single_instance_allowed": "Only one Scribe instance is allowed.",
-      "no_timescaledb": "This database has no TimescaleDB extension and Scribe could not enable it, so setup was refused. Run `CREATE EXTENSION timescaledb;` on it, then restart Home Assistant."
+      "no_timescaledb": "This database has no TimescaleDB extension and Scribe could not enable it, so setup was refused. Run `CREATE EXTENSION timescaledb;` on it, then restart Home Assistant. TimescaleDB must also support the server's PostgreSQL version, which takes it a few months after each new major version."
     }
   },
   "options": {
@@ -182,7 +182,7 @@
     },
     "no_timescaledb": {
       "title": "TimescaleDB is not installed on Scribe's database",
-      "description": "Scribe is recording to `{host}`, but the TimescaleDB extension is not installed there. History is still being saved and remains queryable — however chunking and **compression are unavailable**, so the database will grow considerably faster, and the size and compression sensors will stay empty.\n\nInstall the extension and run `CREATE EXTENSION timescaledb;` on this database, then restart Home Assistant. This issue disappears once the extension is detected."
+      "description": "Scribe is recording to `{host}`, but the TimescaleDB extension is not installed there. History is still being saved and remains queryable — however chunking and **compression are unavailable**, so the database will grow considerably faster, and the size and compression sensors will stay empty.\n\nInstall the extension and run `CREATE EXTENSION timescaledb;` on this database, then restart Home Assistant. TimescaleDB must also support the server's PostgreSQL version, which takes it a few months after each new major version. This issue disappears once the extension is detected."
     },
     "retention_failed": {
       "title": "Scribe could not apply the retention policy on {table}",
