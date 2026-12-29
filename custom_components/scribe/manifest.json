@@ -14,5 +14,5 @@
         "asyncpg>=0.32.0"
     ],
     "single_config_entry": true,
-    "version": "4.7.0rc1"
+    "version": "4.7.0rc2"
 }
